@@ -1,0 +1,59 @@
+# Ghost Dividends — private tax dividends for every holder
+
+**One line:** a Flap vault that turns a token's trading tax into BNB dividends that every holder can collect to a brand-new wallet, with a zero-knowledge ring proof, so nobody can tell which holder each payout belongs to.
+
+## The problem
+
+Tax-dividend tokens leak their holders. Every payout is a public transfer from the vault to the holder's wallet, so anyone can list who earns what, size their position, and follow the money to wherever they spend it. The other private-payout designs we found for Flap mostly cover only people who joined the raise, so holders who buy later on the market get nothing private.
+
+## What Ghost Dividends does
+
+1. **Shield.** Any holder, including market buyers, locks tokens into the vault as fixed-size *notes* (for example 1,000,000 tokens each). Each note carries a fresh *ghost public key*; only the holder knows its secret. One backed-up *ghost key* derives the secrets for all of their notes.
+2. **Earn.** The token's tax arrives at the vault as BNB (`receive()`, no external calls). Revenue is pooled per epoch; when the epoch closes (Flap Trigger, or anyone once due) the pool is split evenly across every note that was shielded for the whole epoch. Any other BNB sent in — like the Sealed Dev Bond's early-exit penalty — is pooled and paid the same way.
+3. **Ghost claim.** To collect a note's share, the holder signs a *linkable ring signature* over a ring of eligible notes (theirs plus up to 15 others), naming any payout wallet. The vault checks the proof on-chain and pays that wallet. The proof shows "one of these notes is mine" without revealing which.
+4. **Exit.** A holder can unshield a note at any time; tokens return to the owner and the note stops earning from that epoch.
+
+Unclaimed shares roll into the next epoch, so nothing gets stuck.
+
+## The zero-knowledge part
+
+The claim proof is an event-linkable ring signature over BN254 (alt_bn128), a Fiat–Shamir sigma-protocol OR-proof — the same family Monero uses:
+
+- *Statement:* I know x such that P_π = x·G for one ring member P_π, and the key image I = x·H_e uses the same x.
+- *Zero knowledge:* the verifier learns nothing about π.
+- *No double claims:* H_e is a per-epoch base point (hash-to-curve of vault and epoch), so I is the same whenever one note signs in the same epoch. The vault stores spent key images.
+- *Unlinkable across epochs:* key images for different epochs can't be matched to each other (DDH), so a holder's claims over time can't be chained together.
+- *Bound to the payout:* the signed message includes chain id, vault, epoch, ring, recipient and relayer fee. Nobody can change where the money goes.
+
+**Why not a SNARK?** Flap's UI template (the required frontend) allows only `react`, `viem`, `decimal.js` and `lucide-react`, and blocks WASM, workers and browser storage. A circom/snarkjs prover can't run inside it. This proof is a few hundred lines of plain TypeScript BigInt arithmetic, signs a 16-member ring in about 100 ms in the browser, needs no trusted setup, and verifies with BNB Chain's ecAdd/ecMul precompiles (about 600k gas for a ring of 16, 980k for 32).
+
+## Privacy, honestly
+
+| Public | Private |
+|---|---|
+| Which wallets shielded how many notes, and when | Which payout wallet belongs to which holder |
+| How much each epoch paid per note | Which note any single claim came from |
+| That a claim happened, and its payout wallet | Links between one holder's claims in different epochs |
+
+Payout wallets never need BNB first: the claim fixes a relayer fee, any relayer (or anyone holding a *claim ticket*) can submit it, and the relayer can only send or refuse, never redirect. Submitting from your own holding wallet still works but would link the two; the UI warns about this.
+
+The anonymity set per claim is the ring (all eligible notes up to 16, otherwise 15 random decoys plus your own). Fixed note sizes mean every claim in an epoch pays the same amount, so amounts don't give holders away.
+
+## Flap building blocks used
+
+- **Pool Launch vault (pl-v1):** `GhostDividendsPoolFactory` is created by the Direct Launch Portal through a VAULT fee slot (`vaultData = abi.encode(noteSize, epochLength)`); beacon-upgradeable, Guardian-only upgrades, native BNB quote, no reserve distribution. A bonding-curve version (`newTokenV6WithVault`) shares the same core.
+- **Flap Trigger:** each epoch close schedules the next one; the callback checks the sender and request id and re-checks timing, and stays far under the 2M gas cap.
+- **Flap UI template:** a Vault UI package (`ui/ghost-dividends`) with the ring signer built in, en and zh.
+- **Spec rules:** `receive()` under 100k gas, literal bilingual revert strings, no privileged parameters, no commission.
+
+## Testing
+
+44 Foundry tests (shared suite run against both the Pool Launch and bonding-curve factories) cover: epoch split and carry-over, every note claiming once, double claims blocked even with a new ring and recipient, recipient and fee can't be swapped, outsiders can't sign, ring members must be eligible, unshielding stops earnings, unclaimed shares rolling forward, key images changing per epoch, Trigger scheduling and replay protection, extra inflows paid like tax, and `receive()` gas. Signatures in the tests come from the same TypeScript signer the UI uses, so the browser code and the on-chain verifier are checked against each other.
+
+## Design defaults
+
+- Note size and epoch length are set by the token creator at launch (epoch 10 minutes to 30 days).
+- Claims for an epoch are open during the next epoch; then unclaimed BNB rolls forward.
+- Ring size: at least min(4, eligible notes), at most 32.
+- Up to 20 notes per shield transaction.
+- Trigger fees are paid from the vault's pool; without a Trigger address, anyone can close a due epoch.
