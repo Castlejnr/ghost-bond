@@ -1,0 +1,56 @@
+name: BNB testnet
+
+# Runs a forge script against BNB testnet. Manual only.
+# Needs the repo secret OPERATOR_KEY: the private key of a fresh, testnet-only
+# wallet holding a little tBNB. Never a wallet that holds real funds.
+on:
+  workflow_dispatch:
+    inputs:
+      script:
+        description: "Forge script, e.g. script/DeployGhostDividends.s.sol:DeployGhostDividends"
+        required: true
+      env:
+        description: "Extra env for the script, KEY=VALUE separated by spaces"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    env:
+      BSC_TESTNET_RPC: https://bsc-testnet-dataseed.bnbchain.org
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: sdk
+      - uses: foundry-rs/foundry-toolchain@v1
+      - name: Broadcast
+        working-directory: contracts
+        env:
+          OPERATOR_KEY: ${{ secrets.OPERATOR_KEY }}
+          SCRIPT: ${{ inputs.script }}
+          EXTRA_ENV: ${{ inputs.env }}
+        run: |
+          set -euo pipefail
+          KEY="$OPERATOR_KEY"
+          test -n "$KEY" || { echo "::error::Add the OPERATOR_KEY repo secret first"; exit 1; }
+          ADDR=$(cast wallet address --private-key "$KEY")
+          for kv in $EXTRA_ENV; do export "$kv"; done
+          echo "Operator $ADDR: $(cast balance "$ADDR" --rpc-url "$BSC_TESTNET_RPC" --ether) tBNB" | tee -a "$GITHUB_STEP_SUMMARY"
+          forge script "$SCRIPT" --rpc-url "$BSC_TESTNET_RPC" --broadcast --private-key "$KEY" --slow -vvv 2>&1 | tee run.log
+          echo '```' >> "$GITHUB_STEP_SUMMARY"; grep -E "^\s+[A-Za-z].*" run.log | grep -vE "^\s+(\[|├|└|│)" | tail -40 >> "$GITHUB_STEP_SUMMARY" || true; echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: testnet-run-${{ github.run_id }}
+          path: |
+            contracts/broadcast/
+            contracts/run.log
