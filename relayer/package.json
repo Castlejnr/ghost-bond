@@ -1,0 +1,8 @@
+{
+  "name": "ghost-bond-relayer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Gas relayer for Ghost Dividends claims: submits ring-signed claims so payout wallets need no BNB",
+  "dependencies": { "viem": "2.58.15" },
+  "devDependencies": { "@vercel/node": "^5.0.0" }
+}

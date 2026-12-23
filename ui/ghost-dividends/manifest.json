@@ -1,0 +1,26 @@
+{
+  "artifactId": "vaultui_ghost-dividends_01MAJMNJK8F25TW5R5SCMWQP3E",
+  "name": "Ghost Dividends",
+  "surfaces": [
+    "vault-ui"
+  ],
+  "match": {
+    "bindings": [
+      {
+        "chainId": 97,
+        "factoryAddress": "0xFACTORY_ADDRESS_AFTER_TESTNET_DEPLOY",
+        "tokenAddresses": [
+          "0xf8ac72e7adefbce6ff22d9a9238512933e247777"
+        ]
+      }
+    ]
+  },
+  "i18n": [
+    "en",
+    "zh"
+  ],
+  "endpoints": [
+    "https://ghost-bond-relayer.vercel.app/api/info",
+    "https://ghost-bond-relayer.vercel.app/api/relay"
+  ]
+}

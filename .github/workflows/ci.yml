@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  contracts:
+    name: Contracts (forge test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install ring signer (used by tests through ffi)
+        run: npm ci
+        working-directory: sdk
+      - name: Ring signer self-test
+        run: npm run selftest
+        working-directory: sdk
+      - uses: foundry-rs/foundry-toolchain@v1
+      - name: Build
+        run: forge build --sizes
+        working-directory: contracts
+      - name: Test
+        run: forge test -vv
+        working-directory: contracts
+
+  flap-ui:
+    name: Flap Vault UI (vault:check)
+    runs-on: ubuntu-latest
+    env:
+      FLAP_TEMPLATE_COMMIT: 1665d136efe89c63c761bf6f531c8da693db17f6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch Flap's UI template at a pinned commit
+        run: |
+          git clone https://github.com/flap-sh/flap-vault-component-template.git "$RUNNER_TEMP/tpl"
+          git -C "$RUNNER_TEMP/tpl" checkout "$FLAP_TEMPLATE_COMMIT"
+      - name: Install template
+        run: yarn install --frozen-lockfile
+        working-directory: ${{ runner.temp }}/tpl
+      - name: Add the Ghost Dividends package
+        run: |
+          cp -r ui/ghost-dividends "$RUNNER_TEMP/tpl/src/vaults/ghost-dividends"
+          cd "$RUNNER_TEMP/tpl" && node scripts/vault-register.mjs ghost-dividends
+      - name: Typecheck
+        run: npx tsc --noEmit
+        working-directory: ${{ runner.temp }}/tpl
+      - name: vault:check
+        # Fails until manifest.json carries the deployed testnet factory address.
+        continue-on-error: true
+        run: yarn vault:check ghost-dividends
+        working-directory: ${{ runner.temp }}/tpl

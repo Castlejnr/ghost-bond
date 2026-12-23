@@ -1,0 +1,16 @@
+import { parseAbi } from "viem";
+
+export const ghostVaultAbi = parseAbi([
+  "function vaultStatus() view returns (uint256 epoch, uint256 nextCloseAt, uint256 earningNotes, uint256 waitingNotes, uint256 poolThisEpoch, uint256 claimableEpoch, uint256 sharePerNote, uint256 claimsMade)",
+  "function noteSize() view returns (uint256)",
+  "function noteCount() view returns (uint256)",
+  "function notesOf(address owner) view returns (uint256[])",
+  "function getNotes(uint256 offset, uint256 limit) view returns (address[] owners, uint256[] activeFrom, uint256[] exitEpoch, uint256[] px, uint256[] py)",
+  "function getEpoch(uint256 epoch) view returns (uint256 revenue, uint256 perNote, uint256 eligibleNotes, uint256 claims, uint256 claimed, uint256 closedAt, uint256 hx, uint256 hy)",
+  "function isKeyImageUsed(uint256 ix, uint256 iy) view returns (bool)",
+  "function totalClaimed() view returns (uint256)",
+  "function shield(uint256[] pubkeys)",
+  "function unshield(uint256 noteId)",
+  "function closeEpoch()",
+  "function claim(uint256 epoch, uint256[] ring, uint256[2] keyImage, uint256 c0, uint256[] s, address recipient, uint256 fee)",
+]);
