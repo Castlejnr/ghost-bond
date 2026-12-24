@@ -32,7 +32,7 @@ jobs:
 
   flap-ui:
     name: Flap Vault UI (vault:check)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright Chromium has no build for ubuntu 26.04 yet
     env:
       FLAP_TEMPLATE_COMMIT: 1665d136efe89c63c761bf6f531c8da693db17f6
     steps:
