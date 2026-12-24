@@ -315,7 +315,7 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
   }, [load, txErrors]);
 
   useEffect(() => {
-    void fetch("https://ghost-bond-relayer.vercel.app/api/info", { method: "GET", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" })
+    void fetch("https://ghostbond.vercel.app/api/info", { method: "GET", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" })
       .then((r) => (r.ok ? r.json() : null))
       .then((j: { fee?: string } | null) => setRelayerFee(j && j.fee ? BigInt(j.fee) : null))
       .catch(() => setRelayerFee(null));
@@ -506,7 +506,7 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
           recipient: c.recipient,
           fee: c.fee.toString(),
         });
-        const res = await fetch("https://ghost-bond-relayer.vercel.app/api/relay", {
+        const res = await fetch("https://ghostbond.vercel.app/api/relay", {
           method: "POST",
           credentials: "omit",
           redirect: "error",

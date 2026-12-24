@@ -20,7 +20,7 @@
     "zh"
   ],
   "endpoints": [
-    "https://ghost-bond-relayer.vercel.app/api/info",
-    "https://ghost-bond-relayer.vercel.app/api/relay"
+    "https://ghostbond.vercel.app/api/info",
+    "https://ghostbond.vercel.app/api/relay"
   ]
 }
