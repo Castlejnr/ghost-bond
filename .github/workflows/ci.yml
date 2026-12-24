@@ -57,3 +57,22 @@ jobs:
       - name: vault:check
         run: yarn vault:check ghost-dividends
         working-directory: ${{ runner.temp }}/tpl
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+        working-directory: ${{ runner.temp }}/tpl
+      - name: vault:e2e (PC, iPad, H5)
+        run: yarn vault:e2e ghost-dividends
+        working-directory: ${{ runner.temp }}/tpl
+      - name: vault:package
+        run: |
+          yarn vault:package ghost-dividends | tee package.log
+          yarn vault:verify-package dist/ghost-dividends.zip
+        working-directory: ${{ runner.temp }}/tpl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ghost-dividends-flap-package
+          path: |
+            ${{ runner.temp }}/tpl/dist/ghost-dividends.zip
+            ${{ runner.temp }}/tpl/package.log
+            ${{ runner.temp }}/tpl/test-results/
