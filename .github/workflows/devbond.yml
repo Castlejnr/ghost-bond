@@ -50,25 +50,34 @@ jobs:
           ls -la target/proof
           bb verify -p target/proof/proof -k target/proof/vk -i target/proof/public_inputs -t evm
           bb write_solidity_verifier -k target/proof/vk -o target/BondHonkVerifier.sol -t evm
-          mkdir -p ../../../contracts/src/devbond/generated ../../../contracts/test/devbond/vectors/generated
-          cp target/BondHonkVerifier.sol ../../../contracts/src/devbond/generated/BondHonkVerifier.sol
+          mkdir -p ../../verifier/src ../../../contracts/test/devbond/vectors/generated
+          cp target/BondHonkVerifier.sol ../../verifier/src/BondHonkVerifier.sol
           echo "0x$(xxd -p target/proof/proof | tr -d '\n')" > ../../../contracts/test/devbond/vectors/generated/proof.hex
           echo "0x$(xxd -p target/proof/public_inputs | tr -d '\n')" > ../../../contracts/test/devbond/vectors/generated/public_inputs.hex
           echo "proof bytes: $(stat -c %s target/proof/proof)" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: foundry-rs/foundry-toolchain@v1
       - name: Libraries
         run: devbond/scripts/fetch-libs.sh
+      - name: Compile the generated verifier (solc 0.8.30)
+        working-directory: devbond/verifier
+        run: |
+          forge build --sizes 2>&1 | grep -E "HonkVerifier|Contract" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          ls out/BondHonkVerifier.sol/
+          ART=out/BondHonkVerifier.sol/HonkVerifier.json
+          [ -f "$ART" ] || ART=$(ls -S out/BondHonkVerifier.sol/*.json | head -1)
+          echo "verifier artifact: $ART" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r '.bytecode.object' "$ART" > ../../contracts/test/devbond/vectors/generated/verifier.bytecode.hex
+          wc -c ../../contracts/test/devbond/vectors/generated/verifier.bytecode.hex
       - name: Real proof against the generated verifier
         working-directory: contracts
         run: |
-          forge build --sizes --contracts src/devbond 2>&1 | grep -E "HonkVerifier|SealedBond" | tee -a "$GITHUB_STEP_SUMMARY" || true
           forge test --match-path "test/devbond/*.t.sol" -vv | tee test.log
           grep -E "PASS|FAIL|SKIP|gas: create|runtime size" test.log >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: sealed-bond-zk
           path: |
-            contracts/src/devbond/generated/BondHonkVerifier.sol
+            devbond/verifier/src/BondHonkVerifier.sol
             contracts/test/devbond/vectors/generated/
             contracts/test/devbond/vectors/mock-attestation.json
             devbond/circuits/sealed_bond/target/proof/vk

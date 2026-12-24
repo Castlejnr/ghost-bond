@@ -18,6 +18,9 @@ contract RealBondVerifierTest is Test {
     bytes32 constant TYPEHASH = keccak256("XGeneralProof(uint128 tweetId,string xHandle,uint128 xId,string substring)");
     string constant PROOF = "test/devbond/vectors/generated/proof.hex";
     string constant INPUTS = "test/devbond/vectors/generated/public_inputs.hex";
+    /// @dev Creation bytecode of the generated HonkVerifier. bb emits `pragma ^0.8.27`, newer than this
+    ///      project's pinned 0.8.26, so it is compiled on its own in devbond/verifier/ and loaded here.
+    string constant BYTECODE = "test/devbond/vectors/generated/verifier.bytecode.hex";
 
     function _load() internal returns (bool ok, address verifier, bytes memory proof, bytes32[] memory pi) {
         try this.readGenerated() returns (bytes memory code, bytes memory p, bytes memory raw) {
@@ -41,7 +44,7 @@ contract RealBondVerifierTest is Test {
     }
 
     function readGenerated() external view returns (bytes memory code, bytes memory proof, bytes memory raw) {
-        code = vm.getCode("BondHonkVerifier.sol:HonkVerifier");
+        code = vm.parseBytes(vm.readFile(BYTECODE));
         proof = vm.parseBytes(vm.readFile(PROOF));
         raw = vm.parseBytes(vm.readFile(INPUTS));
     }

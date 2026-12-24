@@ -456,7 +456,8 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         uint256 st = stake;
         stake = 0;
         if (st > 0) {
-            (bool ok,) = vault.call{value: st, gas: 200_000}("");
+            bool ok;
+            if (vault != address(0)) (ok,) = vault.call{value: st, gas: 200_000}("");
             if (!ok) backerBnbPool += st;
         }
         token.safeTransfer(creator, toDev);

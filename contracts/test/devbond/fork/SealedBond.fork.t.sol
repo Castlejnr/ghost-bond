@@ -188,7 +188,7 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
     /// @notice Smallest raise the live Portal accepts for this supply split, to size the testnet demo.
     function test_fork_minimumRaise() public {
         _setUpBond(false);
-        uint256[6] memory targets = [uint256(0.05 ether), 0.1 ether, 0.3 ether, 1 ether, 3 ether, 10 ether];
+        uint256[7] memory targets = [uint256(1 ether), 1.25 ether, 1.5 ether, 1.75 ether, 2 ether, 2.5 ether, 3 ether];
         for (uint256 i; i < targets.length; i++) {
             uint256 snap = vm.snapshot();
             SealedBondLauncher l = _create(_config(keccak256(abi.encode("min", i)), targets[i]), 0);

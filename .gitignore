@@ -7,3 +7,5 @@ node_modules/
 .vercel
 devbond/circuits/sealed_bond/target/
 devbond/circuits/sealed_bond/T_*.toml
+devbond/verifier/out/
+devbond/verifier/cache/
