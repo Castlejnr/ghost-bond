@@ -47,6 +47,20 @@ jobs:
           echo "Operator $ADDR: $(cast balance "$ADDR" --rpc-url "$BSC_TESTNET_RPC" --ether) tBNB" | tee -a "$GITHUB_STEP_SUMMARY"
           forge script "$SCRIPT" --rpc-url "$BSC_TESTNET_RPC" --broadcast --private-key "$KEY" --legacy --with-gas-price 1gwei --slow -vv 2>&1 | tee run.log
           echo '```' >> "$GITHUB_STEP_SUMMARY"; grep -E "^\s+[A-Za-z].*" run.log | grep -vE "^\s+(\[|├|└|│)" | tail -40 >> "$GITHUB_STEP_SUMMARY" || true; echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Vault status
+        if: always()
+        env:
+          EXTRA_ENV: ${{ inputs.env }}
+        run: |
+          for kv in $EXTRA_ENV; do export "$kv"; done
+          if [ -z "${VAULT:-}" ]; then exit 0; fi
+          S=$(cast call "$VAULT" "vaultStatus()(uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256)" --rpc-url "$BSC_TESTNET_RPC" | awk '{print $1}' | paste -sd' ')
+          set -- $S
+          {
+            echo "### Vault $VAULT"
+            echo "epoch=$1 nextCloseAt=$2 now=$(date +%s) earning=$3 waiting=$4 poolWei=$5 claimableEpoch=$6 sharePerNoteWei=$7 claims=$8"
+            echo "notes=$(cast call "$VAULT" "noteCount()(uint256)" --rpc-url "$BSC_TESTNET_RPC") balanceWei=$(cast balance "$VAULT" --rpc-url "$BSC_TESTNET_RPC") totalClaimedWei=$(cast call "$VAULT" "totalClaimed()(uint256)" --rpc-url "$BSC_TESTNET_RPC" | awk '{print $1}')"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
