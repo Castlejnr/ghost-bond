@@ -1,12 +1,12 @@
 # Sealed Dev Bond: BNB Testnet (chain 97)
 
-Deployed Dec 24, 2026 by `script/DeploySealedBond.s.sol` through the `BNB testnet` workflow.
+Deployed Dec 24, 2026 by `script/DeploySealedBond.s.sol` through the `BNB testnet` workflow, against the Trigger-wired Ghost Dividends vault factory. (An earlier factory, `0xbC58dd656a8e05293268599c2915B1B886E7e5f7`, points at the first vault factory and is retired.)
 
 | Contract | Address |
 |---|---|
-| SealedBondLauncherFactory (lf-v1) | `0xbC58dd656a8e05293268599c2915B1B886E7e5f7` |
-| SealedBondLauncher implementation (beacon) | `0x2C3ca54C27EF6190552bfcD3E1c168dc23e4abcb` |
-| BondHonkVerifier (UltraHonk, circuits/sealed_bond) | `0x0EdAbAb0427e209f7444D32640A613B8499Cf5E7` |
+| SealedBondLauncherFactory (lf-v1) | `0xe817882fcefEEB73E7570A591dE78ca0Ebca9ec7` |
+| SealedBondLauncher implementation (beacon) | `0xf5Ae7c664c18C768F9F15750475CeB53D651B674` |
+| BondHonkVerifier (UltraHonk, circuits/sealed_bond) | `0xeB77B1045A3EE1F6fD3136e239A139b8ebaf8a6F` |
 | RelationsLib (CREATE2, salt 0) | `0x95424977eFab5eEe748A109A88817D31c4f539b2` |
 | ZKTranscriptLib (CREATE2, salt 0) | `0x2334b3d91e79e513a4C450DC62D244F0087089Bb` |
 
@@ -15,7 +15,7 @@ Wired to:
 | | |
 |---|---|
 | Pool Launch Portal (Hub) | `0x000042108465206185A077Edc3F3fd2b49060000` |
-| Ghost Dividends vault factory (VAULT slot) | `0xF56aA4fe4EabC09136D9539253F6171D48538Aac` |
+| Ghost Dividends vault factory (VAULT slot) | `0xe560f17C56b3058c79CF0F1CEFd8918e22330e8d` |
 | Flap Trigger | `0x560E9830926C9e0EB98a59c6b9902383Fc0D9Eb2` |
 | Flap X Verifier | `0x236C4AF8e0674fB22a139DDE4C2A518CBA819932` (oracle `0xDE3C6ceF1e75e8A7EA6eEd7bf65EE627214F0d87`) |
 | X Verifier EIP-712 domain | `XGeneralVerifier` v1 → `0x853d04a8e4ef3122527c2136d44b21ee338be170a699394ecd8d0cd1a3dd22db` |
