@@ -22,6 +22,7 @@ A bond from a fresh account with nothing to lose means little, so the bond also 
 
 - **Proven account age, chosen by the dev.** The proof can show the account is older than 30 days, 1 year or 3 years. The page shows the tier.
 - **A sealed track record.** The proof fixes a track-record ID, `keccak256(idSecret ++ xId) >> 8`. The dev keeps `idSecret` and reuses it on every launch from the same X account, so every bond adds to one record in the factory: launches, bonds kept, bonds broken, and **BNB-days kept** (stake times lock days, so tiny or short bonds can't farm a record). Only the factory's own Launchers can write to it, and only a proof for that X account can post under that ID. Tiers: **New**, **Proven** (at least 1 BNB-day kept), **Trusted** (3 kept bonds and 30 BNB-days, never broken), **Broke a bond** (that bond already revealed the account).
+- **Ethos score, proved privately.** The dev can add a floor on their Ethos score. A Primus zkTLS attestor (Primus Network runs on BNB Testnet) attests what Ethos's public API returned for `service:x.com:username:<handle>`, with the score hashed. Inside the same proof the circuit rebuilds the signed Primus message, checks the attestor's signature, checks that `<handle>` is the very handle Flap's X Verifier attested, and checks that the score is at least the floor. Only the floor, the attestor's address and the attestation time reach the chain; the Launcher accepts only the factory's Primus attestor and attestations under 30 days old. Ethos's score already rolls up vouches backed by staked ETH, reviews and slashes, so this brings that history in without naming the account.
 - **Slashable vouches.** Anyone but the dev can lock BNB behind a launch until it ends. If the bond is kept or the raise misses, vouchers take it back. If the dev breaks the bond, every vouch goes to holders with the dev's stake. Vouchers share the dev's risk, so a vouch means something. The page shows the total BNB lost if the bond breaks.
 
 This borrows from Ethos (vouches backed by stake, reputation that builds over time) and closes the gap where a voucher loses nothing when the person they vouched for runs a scam.
@@ -32,7 +33,7 @@ A track record can only show good history: a dev can start a fresh ID, but then 
 
 ## Privacy
 
-- **Hidden developer identity:** an UltraHonk zero-knowledge proof (Noir) verifies the X Verifier's secp256k1 ECDSA signature over its EIP-712 `XGeneralProof`, keccak-hashes the handle and code inside the circuit, checks an account-age bound and derives the track-record ID, with only a commitment, the creator wallet, the oracle address, the domain, the age bound and the track-record ID public.
+- **Hidden developer identity:** an UltraHonk zero-knowledge proof (Noir) verifies the X Verifier's secp256k1 ECDSA signature over its EIP-712 `XGeneralProof`, keccak-hashes the handle and code inside the circuit, checks an account-age bound, derives the track-record ID and, optionally, verifies a Primus zkTLS attestation of the account's Ethos score (keccak of the packed attestation, the attestor's ECDSA signature, SHA-256 of the score digits). Public: a commitment, the creator wallet, the oracle address, the domain, the age bound, the track-record ID, and the Ethos floor, attestor and time.
 - **Private Vault claims:** the tax and any early-exit penalty are paid to holders by Ghost Dividends, claimed with a ring signature to a fresh wallet.
 
 ## Flap building blocks
@@ -43,6 +44,7 @@ A track record can only show good history: a dev can start a fresh ID, but then 
 | Pool Launch Vault (pl-v1) | Ghost Dividends in the VAULT slot, receives tax and the forfeited stake |
 | X Verifier | the oracle attestation the bond proof and the reveal both check |
 | Trigger | schedules the bond's unlock settlement at launch |
+| Primus zkTLS (BNB Testnet) | attests the dev's Ethos score, checked inside the bond proof |
 | Flap UI template | Launcher UI (`launcher-config-preview/v1`): creation with the bond, track record and tier, BNB at risk, raise, vouch, claim, refund, settle |
 
 ## Pieces
@@ -53,12 +55,14 @@ A track record can only show good history: a dev can start a fresh ID, but then 
 | `devbond/circuits/sealed_bond/` | Noir circuit |
 | `devbond/verifier/` | generated UltraHonk verifier (17.6 KB runtime), linked libraries via the CREATE2 deployer |
 | `devbond/cli/` | dev tool: bond secret and tweet line, X Verifier attestation, proof, early-exit arguments |
+| `devbond/primus/` | Ethos score attestation through Primus Network zkTLS on BNB Testnet |
 | `ui/sealed-bond-launcher/` | Flap Launcher UI |
 | `devbond/DEPLOYMENTS.md` | BNB Testnet addresses |
 
 ## Tests
 
-- 23 unit tests: bond checked at creation, a proof copied to another wallet is refused, account-age bound, raise and refunds, pro-rata claims, kept bond via Trigger, early exit reveal, slash and stake to the vault, a vault that refuses the stake, Guardian-only upgrades, vouches returned when kept or when the raise misses and lost to holders when broken, a track record built across three launches up to Trusted, zero-stake bonds that don't count, only Launchers can write the record, and a proof can't post under another track-record ID.
+- 25 unit tests: bond checked at creation, a proof copied to another wallet is refused, account-age bound, raise and refunds, pro-rata claims, kept bond via Trigger, early exit reveal, slash and stake to the vault, a vault that refuses the stake, Guardian-only upgrades, vouches returned when kept or when the raise misses and lost to holders when broken, a track record built across three launches up to Trusted, zero-stake bonds that don't count, only Launchers can write the record, a proof can't post under another track-record ID, an Ethos floor is shown and can't be raised past the proof, and stale attestations or a factory with no Primus attestor are refused.
 - A real proof against the generated verifier: verifies, and fails for another creator; creating a Launcher with it costs about 3.2M gas.
 - Fork tests against the live Pool Launch Portal on BNB Testnet: broken bond, kept bond, the full entry with the Ghost vault receiving tax and the forfeited stake, and the smallest raise the Portal accepts.
-- Circuit tamper checks: a wrong commitment, creator, oracle, domain, type hash, tweet, account ID, age bound, track-record ID or identity secret makes the proof impossible.
+- Circuit tamper checks: a wrong commitment, creator, oracle, domain, type hash, tweet, account ID, age bound, track-record ID or identity secret, an Ethos floor above the score, another attestor, a changed attestation time or score, or a score claim with Ethos off makes the proof impossible. A bond without Ethos still proves.
+- Ethos through Primus: the circuit is tested with a stand-in attestor key in Primus's exact attestation format. Primus Network's BNB Testnet contracts answer (fee 0.0001 tBNB per attestation), but its one testnet attestor refused every connection on Dec 24, so a live Ethos attestation is still to come.

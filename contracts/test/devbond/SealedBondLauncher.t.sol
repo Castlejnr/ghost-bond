@@ -35,6 +35,9 @@ contract SealedBondLauncherTest is Test {
     uint256 commitment;
     uint256 xIdMax;
     uint256 repId;
+    address ethosAttestor;
+    uint16 ethosMin;
+    uint64 ethosTs;
     IXGeneralVerifier.XGeneralProof att;
     bytes sig;
 
@@ -47,6 +50,9 @@ contract SealedBondLauncherTest is Test {
         commitment = uint256(j.readBytes32(".commitment"));
         xIdMax = vm.parseUint(j.readString(".xIdMax"));
         repId = uint256(j.readBytes32(".repId"));
+        ethosAttestor = j.readAddress(".ethosAttestor");
+        ethosMin = uint16(j.readUint(".ethosMinScore"));
+        ethosTs = uint64(vm.parseUint(j.readString(".ethosTimestamp")));
         att = IXGeneralVerifier.XGeneralProof({
             tweetId: uint128(vm.parseUint(j.readString(".attestation.tweetId"))),
             xHandle: j.readString(".attestation.xHandle"),
@@ -79,7 +85,8 @@ contract SealedBondLauncherTest is Test {
                 attestDomain: MockXVerifier(XVERIFIER).domainSeparator(),
                 attestTypeHash: TYPEHASH,
                 ghostVaultFactory: ghost,
-                triggerService: trigger_
+                triggerService: trigger_,
+                ethosAttestor: ethosAttestor
             })
         );
     }
@@ -116,7 +123,7 @@ contract SealedBondLauncherTest is Test {
     }
 
     function _expect(uint256 c, uint256 max) internal {
-        bytes32[] memory pi = new bytes32[](9);
+        bytes32[] memory pi = new bytes32[](13);
         bytes32 d = MockXVerifier(XVERIFIER).domainSeparator();
         pi[0] = bytes32(c);
         pi[1] = bytes32(uint256(uint160(creator)));
@@ -127,6 +134,25 @@ contract SealedBondLauncherTest is Test {
         pi[6] = bytes32(uint256(uint160(MockXVerifier(XVERIFIER).oracleKey())));
         pi[7] = bytes32(max);
         pi[8] = bytes32(repId);
+        zk.setExpected(pi);
+    }
+
+    function _expectEthos(uint16 minScore, uint64 ts) internal {
+        bytes32[] memory pi = new bytes32[](13);
+        bytes32 d = MockXVerifier(XVERIFIER).domainSeparator();
+        pi[0] = bytes32(commitment);
+        pi[1] = bytes32(uint256(uint160(creator)));
+        pi[2] = bytes32(uint256(d) >> 128);
+        pi[3] = bytes32(uint256(d) & type(uint128).max);
+        pi[4] = bytes32(uint256(TYPEHASH) >> 128);
+        pi[5] = bytes32(uint256(TYPEHASH) & type(uint128).max);
+        pi[6] = bytes32(uint256(uint160(MockXVerifier(XVERIFIER).oracleKey())));
+        pi[7] = bytes32(xIdMax);
+        pi[8] = bytes32(repId);
+        pi[9] = bytes32(uint256(1));
+        pi[10] = bytes32(uint256(minScore));
+        pi[11] = bytes32(uint256(uint160(ethosAttestor)));
+        pi[12] = bytes32(uint256(ts));
         zk.setExpected(pi);
     }
 
@@ -555,6 +581,59 @@ contract SealedBondLauncherTest is Test {
         uint256 fee = factory.quoteCreationFee();
         vm.startPrank(creator);
         vm.expectRevert(SealedBondLauncher.BadBondProof.selector);
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        vm.stopPrank();
+    }
+
+    // ── Ethos score ─────────────────────────────────────────────────────────
+
+    function test_ethos_scoreFloorProvedAndShown() public {
+        BondConfig memory c = _cfgBond(keccak256("e1"));
+        c.ethosMinScore = ethosMin;
+        c.ethosTimestamp = ethosTs;
+        _expectEthos(ethosMin, ethosTs);
+        uint256 fee = factory.quoteCreationFee();
+        vm.startPrank(creator);
+        SealedBondLauncher l = SealedBondLauncher(payable(portal.newLauncher{value: fee}(address(factory), abi.encode(c))));
+        vm.stopPrank();
+        assertEq(l.ethosMinScore(), 1600);
+        assertEq((l.timeline() >> 136) & 0xffff, 1600);
+
+        // claiming a higher floor than the proof shows fails
+        c.salt = keccak256("e2");
+        c.ethosMinScore = 2000;
+        vm.startPrank(creator);
+        vm.expectRevert(SealedBondLauncher.BadBondProof.selector);
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        vm.stopPrank();
+    }
+
+    function test_ethos_staleOrMissingAttestor() public {
+        BondConfig memory c = _cfgBond(keccak256("e3"));
+        c.ethosMinScore = ethosMin;
+        c.ethosTimestamp = ethosTs;
+        _expectEthos(ethosMin, ethosTs);
+        uint256 fee = factory.quoteCreationFee();
+        vm.warp(uint256(ethosTs) / 1000 + 31 days);
+        vm.startPrank(creator);
+        vm.expectRevert(SealedBondLauncher.EthosAttestationStale.selector);
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        vm.stopPrank();
+
+        vm.warp(1_798_000_000);
+        address keep = ethosAttestor;
+        ethosAttestor = address(0);
+        SealedBondLauncherFactory f = _factory(address(0xBEEF), address(trig));
+        ethosAttestor = keep;
+        vm.startPrank(creator);
+        vm.expectRevert(SealedBondLauncher.EthosUnavailable.selector);
+        portal.newLauncher{value: fee}(address(f), abi.encode(c));
+        // a timestamp without a score floor is refused
+        c.ethosMinScore = 0;
+        vm.expectRevert(SealedBondLauncher.InvalidConfig.selector);
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        c.ethosMinScore = 2801;
+        vm.expectRevert(abi.encodeWithSelector(SealedBondLauncherFactory.OutOfRange.selector, "ethosMinScore"));
         portal.newLauncher{value: fee}(address(factory), abi.encode(c));
         vm.stopPrank();
     }

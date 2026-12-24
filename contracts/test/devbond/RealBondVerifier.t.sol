@@ -53,7 +53,10 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
             return;
         }
         string memory j = vm.readFile("test/devbond/vectors/mock-attestation.json");
-        assertEq(pi.length, 9, "9 public inputs");
+        assertEq(pi.length, 13, "13 public inputs");
+        assertEq(uint256(pi[9]), 1, "Ethos claim on");
+        assertEq(uint256(pi[10]), j.readUint(".ethosMinScore"), "Ethos floor");
+        assertEq(address(uint160(uint256(pi[11]))), j.readAddress(".ethosAttestor"), "Primus attestor");
         assertEq(uint256(pi[8]), uint256(j.readBytes32(".repId")), "track record ID");
         assertEq(uint256(pi[0]), uint256(j.readBytes32(".commitment")), "commitment");
         assertEq(address(uint160(uint256(pi[1]))), j.readAddress(".creator"), "creator");
@@ -88,7 +91,8 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
                 attestDomain: MockXVerifier(XVERIFIER).domainSeparator(),
                 attestTypeHash: TYPEHASH,
                 ghostVaultFactory: address(0),
-                triggerService: address(0)
+                triggerService: address(0),
+                ethosAttestor: j.readAddress(".ethosAttestor")
             })
         );
         BondConfig memory c;
@@ -102,6 +106,8 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
         c.commitment = uint256(j.readBytes32(".commitment"));
         c.xIdMax = vm.parseUint(j.readString(".xIdMax"));
         c.repId = uint256(j.readBytes32(".repId"));
+        c.ethosMinScore = uint16(j.readUint(".ethosMinScore"));
+        c.ethosTimestamp = uint64(vm.parseUint(j.readString(".ethosTimestamp")));
         c.proof = proof;
         address dev = j.readAddress(".creator");
         vm.deal(dev, 1 ether);
@@ -112,5 +118,6 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
         emit log_named_uint("gas: create launcher with real bond proof", g - gasleft());
         vm.stopPrank();
         assertEq(l.commitment(), c.commitment);
+        assertEq(l.ethosMinScore(), 1600);
     }
 }

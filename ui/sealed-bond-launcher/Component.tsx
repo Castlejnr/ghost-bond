@@ -81,7 +81,7 @@ const bondConfig: readonly AbiParameter[] = [{
     { name: "bondBps", type: "uint16" }, { name: "lockDuration", type: "uint64" }, { name: "slashBps", type: "uint16" },
     { name: "noteSize", type: "uint256" }, { name: "epochLength", type: "uint256" },
     { name: "commitment", type: "uint256" }, { name: "xIdMax", type: "uint256" }, { name: "repId", type: "uint256" },
-    { name: "proof", type: "bytes" },
+    { name: "ethosMinScore", type: "uint16" }, { name: "ethosTimestamp", type: "uint64" }, { name: "proof", type: "bytes" },
   ],
 }];
 
@@ -252,7 +252,7 @@ function Datum({ label, children }: { label: string; children: ReactNode }) {
 }
 
 // ── bond-proof.json from devbond/cli ──────────────────────────────────────
-type Bond = { creator: string; commitment: string; xIdMax: string; repId: string; proof: string };
+type Bond = { creator: string; commitment: string; xIdMax: string; repId: string; ethosMinScore: number; ethosTimestamp: string; proof: string };
 
 function parseBond(text: string): Bond | null {
   try {
@@ -262,9 +262,12 @@ function parseBond(text: string): Bond | null {
     const xIdMax = typeof j.xIdMax === "string" ? j.xIdMax : "";
     const repId = typeof j.repId === "string" ? j.repId : "";
     const proof = typeof j.proof === "string" ? j.proof : "";
+    const ethosMinScore = typeof j.ethosMinScore === "number" && Number.isInteger(j.ethosMinScore) ? j.ethosMinScore : 0;
+    const ethosTimestamp = typeof j.ethosTimestamp === "string" ? j.ethosTimestamp : "0";
+    if (ethosMinScore < 0 || ethosMinScore > 2800 || !unsigned.test(ethosTimestamp)) return null;
     if (!addressPattern.test(creator) || !hashPattern.test(commitment) || !unsigned.test(xIdMax) || !hashPattern.test(repId)) return null;
     if (!/^0x([a-f0-9]{2}){1000,40000}$/i.test(proof)) return null;
-    return { creator: creator.toLowerCase(), commitment, xIdMax, repId, proof };
+    return { creator: creator.toLowerCase(), commitment, xIdMax, repId, ethosMinScore, ethosTimestamp, proof };
   } catch {
     return null;
   }
@@ -337,7 +340,8 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
         name: draft.name, symbol: draft.symbol, meta: draft.meta, salt, targetRaise: draft.targetRaise,
         saleDuration: draft.saleDuration, bondBps: draft.bondBps, lockDuration: draft.lockDuration, slashBps: draft.slashBps,
         noteSize: draft.noteSize, epochLength: draft.epochLength, commitment: BigInt(draft.bond.commitment),
-        xIdMax: BigInt(draft.bond.xIdMax), repId: BigInt(draft.bond.repId), proof: draft.bond.proof,
+        xIdMax: BigInt(draft.bond.xIdMax), repId: BigInt(draft.bond.repId),
+        ethosMinScore: draft.bond.ethosMinScore, ethosTimestamp: BigInt(draft.bond.ethosTimestamp), proof: draft.bond.proof,
       }]);
       if (!configuration) { setError(m.prepareError); return; }
       setPrepared({ configuration, account, valueWei: (BigInt(quoted) + draft.stake).toString() });
@@ -395,6 +399,7 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
           </Field>
           {bondTyped && !bond && <p role="alert" style={alert}>{m.bondInvalid}</p>}
           {bond && <p style={muted}>{m.bondAccountBefore} {accountBefore(asUnits(bond.xIdMax), context.locale, m.unknown)} · {ageTier(asUnits(bond.xIdMax), m)}</p>}
+          {bond && <p style={muted}>{m.ethosFloor} {bond.ethosMinScore > 0 ? `${m.atLeast} ${bond.ethosMinScore}` : m.ethosNone}</p>}
           {bond && <p style={muted}>{m.trackId} <span style={mono}>{bond.repId.slice(0, 10)}…{bond.repId.slice(-6)}</span> · {m.trackIdHint}</p>}
           {creatorMismatch && <p role="alert" style={alert}>{m.bondWrongWallet}</p>}
 
@@ -479,6 +484,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
   const raised = asUnits(s?.raised), target = asUnits(s?.target);
   const deadline = timeline === null ? null : (timeline >> 8n) & mask64;
   const unlockAt = timeline === null ? null : (timeline >> 72n) & mask64;
+  const ethosMin = timeline === null ? null : Number((timeline >> 136n) & 0xffffn);
   const now = BigInt(Math.floor(Date.now() / 1000));
   const raiseOpen = phase === 0n && deadline !== null && now < deadline;
   const raiseMissed = (phase === 0n && deadline !== null && now >= deadline) || phase === 4n;
@@ -582,6 +588,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
                 <Datum label={m.bondAccountBefore}>{accountBefore(asUnits(s?.xIdMax), locale, m.unknown)}</Datum>
                 <Datum label={m.bondTokens}>{tokens(asUnits(s?.bondTokens), m.notYet)}</Datum>
                 <Datum label={m.provenAge}>{ageTier(asUnits(s?.xIdMax), m)}</Datum>
+                <Datum label={m.ethosFloor}>{ethosMin === null ? m.unknown : ethosMin > 0 ? `${m.atLeast} ${ethosMin}` : m.ethosNone}</Datum>
                 <Datum label={m.stake}>{bnb(stakeWei, m.unknown)}</Datum>
                 {atRisk !== null && <Datum label={m.atRisk}>{bnb(atRisk, m.unknown)}</Datum>}
                 {phase !== null && phase >= 1n && <Datum label={m.unlockAt}>{dateOf(unlockAt, locale, m.unknown)}</Datum>}
@@ -684,7 +691,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
             <details style={{ borderBlockStart: `1px solid ${rule}`, paddingBlockStart: 12 }}>
               <summary style={{ fontWeight: 700, cursor: "pointer" }}>{m.howTitle}</summary>
               <ol style={{ margin: "10px 0 0", paddingInlineStart: 20, display: "grid", gap: 6, fontSize: 14 }}>
-                <li>{m.how1}</li><li>{m.how2}</li><li>{m.how3}</li><li>{m.how4}</li><li>{m.howTrack}</li><li>{m.howVouch}</li><li>{m.howLimit}</li>
+                <li>{m.how1}</li><li>{m.how2}</li><li>{m.how3}</li><li>{m.how4}</li><li>{m.howTrack}</li><li>{m.howEthos}</li><li>{m.howVouch}</li><li>{m.howLimit}</li>
               </ol>
             </details>
             <details style={{ borderBlockStart: `1px solid ${rule}`, paddingBlockStart: 12 }}>

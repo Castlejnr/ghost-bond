@@ -7,6 +7,8 @@
 //                                                build the zero-knowledge bond proof (needs nargo + bb).
 //                                                --before sets the account age you prove: an older date
 //                                                (e.g. 1 or 3 years back) shows a stronger age on the page.
+//                                                --ethos ethos-attestation.json --min-score 1200 adds a private
+//                                                Ethos score floor (attestation from devbond/primus/ethos.mjs).
 //   node bond.mjs exit-args                      the arguments for earlyExit (this REVEALS the X account)
 //
 // Files (all in the working folder, keep bond-secret.json and bond-identity.json private):
@@ -94,13 +96,17 @@ if (cmd === "secret") {
   const att = { tweetId: BigInt(a.tweetId), xHandle: a.xHandle, xId: BigInt(a.xId), substring: a.substring };
   const { d } = flag("--domain") ? { d: flag("--domain") } : await resolveDomain(att, a.signature);
   const xIdMax = dateToXIdBound(before);
-  const r = await proverInputs({ secret, idSecret, attestation: att, signature: a.signature, creator, domainSep: d, xIdMax });
+  const ethosFile = flag("--ethos");
+  const ethos = ethosFile ? read(ethosFile) : null;
+  const minScore = Number(flag("--min-score", "0"));
+  if (ethos && !(minScore >= 1 && minScore <= 2800)) throw new Error("--min-score 1..2800 is needed with --ethos");
+  const r = await proverInputs({ secret, idSecret, ethos, minScore, attestation: att, signature: a.signature, creator, domainSep: d, xIdMax });
   writeFileSync(CIRCUIT + "Prover.toml", r.toml);
   const nargo = process.env.NARGO || "nargo", bb = process.env.BB || "bb";
   execFileSync(nargo, ["execute"], { cwd: CIRCUIT, stdio: "inherit" });
   execFileSync(bb, ["prove", "-b", "target/sealed_bond.json", "-w", "target/sealed_bond.gz", "-o", "target/proof", "--write_vk", "-t", "evm"], { cwd: CIRCUIT, stdio: "inherit" });
   const proof = toHex(readFileSync(CIRCUIT + "target/proof/proof"));
-  const out = { creator, commitment: toHex(r.commitment, { size: 32 }), repId: toHex(r.repId, { size: 32 }), xIdMax: xIdMax.toString(), accountBefore: before.toISOString(), domain: d, oracle: r.oracleAddr, proof };
+  const out = { creator, commitment: toHex(r.commitment, { size: 32 }), repId: toHex(r.repId, { size: 32 }), ethosMinScore: r.ethos?.minScore ?? 0, ethosTimestamp: r.ethos?.timestamp ?? "0", xIdMax: xIdMax.toString(), accountBefore: before.toISOString(), domain: d, oracle: r.oracleAddr, proof };
   writeFileSync("bond-proof.json", JSON.stringify(out, null, 2));
   console.log(`Saved bond-proof.json. Paste it into the Sealed Bond app to post the bond (creator ${creator}).`);
 } else if (cmd === "exit-args") {

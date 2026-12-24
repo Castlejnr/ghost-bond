@@ -18,6 +18,13 @@ const cases = {
   tampered_xid: [set(good, "x_id", '"1"'), false],
   handle_len_zero: [set(good, "handle_len", '"0"'), false],
   wrong_rep_id: [set(good, "rep_id", '"5"'), false],
+  score_below_min: [set(good, "min_score", '"1700"'), false],
+  wrong_ethos_attestor: [set(good, "ethos_attestor", '"9"'), false],
+  tampered_ethos_time: [set(good, "ethos_timestamp", '"1797900000001"'), false],
+  tampered_score: [set(good, "e_score", '["49", "57", "57", "57"]'), false],
+  ethos_off_but_claims_score: [set(good, "ethos_on", '"0"'), false],
+  ethos_on_not_bool: [set(good, "ethos_on", '"2"'), false],
+  no_ethos_ok: [readFileSync(dir + "Prover_noethos.toml", "utf8"), true],
   wrong_id_secret: [set(good, "id_secret", "[" + Array(32).fill('"1"').join(", ") + "]"), false],
 };
 let fail = 0;

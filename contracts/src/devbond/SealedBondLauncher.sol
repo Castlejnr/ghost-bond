@@ -37,6 +37,9 @@ string constant BOND_SUMMARY_EN =
 /// @param repId        keccak256(idSecret ++ uint128 xId) >> 8: the sealed account's track-record ID. The
 ///                     dev reuses idSecret across launches, so kept and broken bonds add up under one
 ///                     pseudonymous ID without naming the account.
+/// @param ethosMinScore Optional (0 = none): the proof also shows that a Primus zkTLS attestor signed Ethos's
+///                     score for the bonded X account and that it is at least this. The score stays private.
+/// @param ethosTimestamp Time (ms) of that Primus attestation; must be under 30 days old at creation.
 /// @param proof        UltraHonk proof from circuits/sealed_bond, made by the dev with cli/bond.mjs.
 ///                     No valid sealed bond, no Launcher: it is checked when the Launcher is created.
 struct BondConfig {
@@ -54,6 +57,8 @@ struct BondConfig {
     uint256 commitment;
     uint256 xIdMax;
     uint256 repId;
+    uint16 ethosMinScore;
+    uint64 ethosTimestamp;
     bytes proof;
 }
 
@@ -65,6 +70,7 @@ interface ISealedBondFactoryConfig {
     function attestTypeHash() external view returns (bytes32);
     function ghostVaultFactory() external view returns (address);
     function triggerService() external view returns (address);
+    function ethosAttestor() external view returns (address);
 }
 
 /// @notice The factory's track-record registry, written only by its own Launchers.
@@ -144,6 +150,8 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     uint256 public commitment;
     uint256 public xIdMax;
     uint256 public repId;
+    /// @notice Ethos score the dev proved, as a floor (0 = no Ethos claim).
+    uint16 public ethosMinScore;
     uint256 public stake;
     uint256 internal triggerFeeReserved;
     uint256 public triggerRequestId;
@@ -211,6 +219,8 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     error CreatorCannotVouch();
     error VouchClosed();
     error NothingToWithdraw();
+    error EthosUnavailable();
+    error EthosAttestationStale();
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -234,7 +244,8 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         symbol = c.symbol;
         meta = c.meta;
 
-        _checkBond(c.commitment, c.xIdMax, c.repId, c.proof);
+        _checkBond(c.commitment, c.xIdMax, c.repId, c.ethosMinScore, c.ethosTimestamp, c.proof);
+        ethosMinScore = c.ethosMinScore;
         commitment = c.commitment;
         xIdMax = c.xIdMax;
         repId = c.repId;
@@ -273,13 +284,21 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     // ─────────────────────────────────────────────────────────────────────────
 
     /// @dev Public inputs, in circuit order: commitment, creator, domain_hi, domain_lo, type_hi, type_lo,
-    ///      oracle_addr, x_id_max, rep_id. The oracle key is read live from Flap's X Verifier.
-    function _checkBond(uint256 commitment_, uint256 xIdMax_, uint256 repId_, bytes calldata proof) internal view {
+    ///      oracle_addr, x_id_max, rep_id, ethos_on, min_score, ethos_attestor, ethos_timestamp. The oracle key is
+    ///      read live from Flap's X Verifier; the Primus attestor is fixed in the factory.
+    function _checkBond(
+        uint256 commitment_,
+        uint256 xIdMax_,
+        uint256 repId_,
+        uint16 ethosMin,
+        uint64 ethosTs,
+        bytes calldata proof
+    ) internal view {
         if (xIdMax_ > maxXIdForMinAge()) revert AccountTooNew();
         ISealedBondFactoryConfig cfg = _cfg();
         address oracle = IXGeneralVerifier(cfg.xVerifier()).oracleKey();
         if (oracle == address(0)) revert OracleMismatch();
-        bytes32[] memory pi = new bytes32[](9);
+        bytes32[] memory pi = new bytes32[](13);
         bytes32 d = cfg.attestDomain();
         bytes32 t = cfg.attestTypeHash();
         pi[0] = bytes32(commitment_);
@@ -291,6 +310,18 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         pi[6] = bytes32(uint256(uint160(oracle)));
         pi[7] = bytes32(xIdMax_);
         pi[8] = bytes32(repId_);
+        if (ethosMin > 0) {
+            address att = cfg.ethosAttestor();
+            if (att == address(0)) revert EthosUnavailable();
+            uint256 nowMs = block.timestamp * 1000;
+            if (ethosTs > nowMs || nowMs - ethosTs > 30 days * 1000) revert EthosAttestationStale();
+            pi[9] = bytes32(uint256(1));
+            pi[10] = bytes32(uint256(ethosMin));
+            pi[11] = bytes32(uint256(uint160(att)));
+            pi[12] = bytes32(uint256(ethosTs));
+        } else if (ethosTs != 0) {
+            revert InvalidConfig();
+        }
         if (!IBondProofVerifier(cfg.bondVerifier()).verify(proof, pi)) revert BadBondProof();
     }
 
@@ -543,9 +574,11 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         return phase == Phase.BROKEN;
     }
 
-    /// @notice phase (bits 0-7) | saleDeadline (bits 8-71) | unlockAt (bits 72-135), one read for the UI.
+    /// @notice phase (bits 0-7) | saleDeadline (8-71) | unlockAt (72-135) | ethosMinScore (136-151), one read
+    ///         for the UI.
     function timeline() external view returns (uint256) {
-        return uint256(phase) | (uint256(uint64(saleDeadline)) << 8) | (uint256(unlockAt) << 72);
+        return uint256(phase) | (uint256(uint64(saleDeadline)) << 8) | (uint256(unlockAt) << 72)
+            | (uint256(ethosMinScore) << 136);
     }
 
     /// @notice The sealed account's track record, packed (see SealedBondLauncherFactory.reputationPacked).

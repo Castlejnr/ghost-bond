@@ -133,7 +133,11 @@
     "vouchHint": "Lock BNB behind this dev. You get it back if the bond is kept or the raise misses. If the dev breaks the bond, it goes to holders.",
     "vouchReview": "This BNB stays locked until the bond ends. You lose it if the dev breaks the bond.",
     "howTrack": "The proof also fixes a track record ID for the sealed account. Bonds kept and broken add up under it across launches, weighted by BNB and time, without naming the account.",
-    "howVouch": "Anyone but the dev can vouch BNB behind a launch. It comes back when the bond is kept and goes to holders when it breaks, so vouchers share the dev's risk."
+    "howVouch": "Anyone but the dev can vouch BNB behind a launch. It comes back when the bond is kept and goes to holders when it breaks, so vouchers share the dev's risk.",
+    "ethosFloor": "Ethos score (proved privately)",
+    "atLeast": "at least",
+    "ethosNone": "not claimed",
+    "howEthos": "The dev can also prove a floor on their Ethos score: a Primus zkTLS attestor signs what Ethos's public API returned for the same X account, and the proof checks it without showing the account or the exact score."
   },
   "zh": {
     "network": "BSC 测试网",
@@ -269,7 +273,11 @@
     "vouchHint": "为这位开发者锁定 BNB。守约或众筹未达标时退还；开发者违约时归持有者。",
     "vouchReview": "这笔 BNB 会锁定到担保结束。开发者违约时你将失去它。",
     "howTrack": "证明同时确定这个密封账号的履历 ID。各次发射的守约和违约按 BNB 和时间加权累计，但不暴露账号。",
-    "howVouch": "除开发者外任何人都可为发射担保 BNB。守约时退还，违约时归持有者，担保人与开发者共担风险。"
+    "howVouch": "除开发者外任何人都可为发射担保 BNB。守约时退还，违约时归持有者，担保人与开发者共担风险。",
+    "ethosFloor": "Ethos 分数（私密证明）",
+    "atLeast": "至少",
+    "ethosNone": "未声明",
+    "howEthos": "开发者还可以证明 Ethos 分数下限：Primus zkTLS 证明者签署 Ethos 公共 API 对同一 X 账号返回的结果，证明在不暴露账号和具体分数的情况下检查它。"
   },
   "ko": {
     "network": "BSC 테스트넷",
@@ -405,6 +413,10 @@
     "vouchHint": "이 개발자를 위해 BNB를 잠급니다. 담보를 지키거나 모금이 미달하면 돌려받고, 어기면 보유자에게 갑니다.",
     "vouchReview": "이 BNB는 담보가 끝날 때까지 잠깁니다. 개발자가 어기면 잃게 됩니다.",
     "howTrack": "증명은 봉인된 계정의 이력 ID도 고정합니다. 런치마다 지키고 어긴 담보가 BNB와 기간으로 가중되어 쌓이며 계정은 드러나지 않습니다.",
-    "howVouch": "개발자 외 누구나 런치에 BNB를 보증할 수 있습니다. 지키면 돌려받고 어기면 보유자에게 가므로 보증인이 위험을 함께 집니다."
+    "howVouch": "개발자 외 누구나 런치에 BNB를 보증할 수 있습니다. 지키면 돌려받고 어기면 보유자에게 가므로 보증인이 위험을 함께 집니다.",
+    "ethosFloor": "Ethos 점수 (비공개 증명)",
+    "atLeast": "최소",
+    "ethosNone": "주장 안 함",
+    "howEthos": "개발자는 Ethos 점수 하한도 증명할 수 있습니다. Primus zkTLS 증명자가 같은 X 계정에 대해 Ethos 공개 API가 돌려준 값을 서명하고, 증명은 계정이나 정확한 점수를 드러내지 않고 이를 확인합니다."
   }
 }

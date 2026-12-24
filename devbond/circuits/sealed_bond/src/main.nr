@@ -11,12 +11,15 @@
 //      an account-age bound: the account existed before the date x_id_max maps to);
 //   5. rep_id == keccak256(id_secret ++ uint128(xId)) >> 8: a pseudonymous ID for the
 //      sealed account that stays the same across launches (the dev keeps id_secret),
-//      so bonds kept and broken add up to a track record without naming the account.
+//      so bonds kept and broken add up to a track record without naming the account;
+//   6. optional (ethos_on = 1): a Primus zkTLS attestor signed Ethos's score for the same X handle,
+//      and that score is at least min_score (see ethos.nr). The score and the handle stay private.
 //
 // The reveal later happens on-chain with the raw attestation: the contract checks it
 // with XGeneralVerifier.verify() and recomputes `commitment` from (secret, xId, creator).
 
 use keccak256::keccak256;
+mod ethos;
 
 global HANDLE_MAX: u32 = 15; // X handles are at most 15 characters
 global PREFIX: [u8; 9] = [102, 108, 97, 112, 98, 111, 110, 100, 58]; // "flapbond:"
@@ -140,6 +143,17 @@ fn main(
     oracle_pub_x: [u8; 32],
     oracle_pub_y: [u8; 32],
     id_secret: [u8; 32],
+    // private: Ethos score attestation (all zero when ethos_on = 0)
+    e_recipient: [u8; 20],
+    e_score: [u8; 4],
+    e_score_len: u32,
+    e_cond: [u8; 160],
+    e_cond_len: u32,
+    e_addition: [u8; 512],
+    e_addition_len: u32,
+    e_signature: [u8; 64],
+    e_pub_x: [u8; 32],
+    e_pub_y: [u8; 32],
     // public
     commitment: pub Field,
     creator: pub Field,
@@ -150,6 +164,10 @@ fn main(
     oracle_addr: pub Field,
     x_id_max: pub Field,
     rep_id: pub Field,
+    ethos_on: pub Field,
+    min_score: pub Field,
+    ethos_attestor: pub Field,
+    ethos_timestamp: pub Field,
 ) {
     // handle: 1..15 bytes, zero padded
     assert((handle_len >= 1) & (handle_len <= HANDLE_MAX));
@@ -194,4 +212,30 @@ fn main(
 
     // 5. track-record ID for this sealed account
     assert(rep_id_of(id_secret, x_id) == rep_id);
+
+    // 6. Ethos score, if claimed
+    assert(ethos_on * (1 - ethos_on) == 0);
+    if ethos_on == 1 {
+        let (score, score_hash) = ethos::score_of(e_score, e_score_len);
+        min_score.assert_max_bit_size::<16>();
+        assert(score >= (min_score as u32));
+        ethos_timestamp.assert_max_bit_size::<64>();
+        let digest = ethos::attestation_digest(
+            e_recipient,
+            handle,
+            handle_len,
+            score_hash,
+            e_cond,
+            e_cond_len,
+            ethos_timestamp as u64,
+            e_addition,
+            e_addition_len,
+        );
+        assert(std::ecdsa_secp256k1::verify_signature(e_pub_x, e_pub_y, e_signature, digest));
+        assert(ethos::address_of(e_pub_x, e_pub_y) == ethos_attestor);
+    } else {
+        assert(min_score == 0);
+        assert(ethos_attestor == 0);
+        assert(ethos_timestamp == 0);
+    }
 }

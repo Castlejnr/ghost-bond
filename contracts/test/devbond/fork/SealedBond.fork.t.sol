@@ -59,7 +59,7 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
 
         zk = new MockBondVerifier();
         bytes32 d = MockXVerifier(XVERIFIER).domainSeparator();
-        bytes32[] memory pi = new bytes32[](9);
+        bytes32[] memory pi = new bytes32[](13);
         pi[0] = bytes32(commitment);
         pi[1] = bytes32(uint256(uint160(dev)));
         pi[2] = bytes32(uint256(d) >> 128);
@@ -80,7 +80,8 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
                 attestDomain: d,
                 attestTypeHash: TYPEHASH,
                 ghostVaultFactory: ghost,
-                triggerService: withTrigger && TRIGGER_TESTNET.code.length > 0 ? TRIGGER_TESTNET : address(0)
+                triggerService: withTrigger && TRIGGER_TESTNET.code.length > 0 ? TRIGGER_TESTNET : address(0),
+                ethosAttestor: address(0)
             })
         );
         _openLauncherFactory(address(factory));

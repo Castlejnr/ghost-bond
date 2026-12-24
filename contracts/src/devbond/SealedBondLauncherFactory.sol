@@ -35,6 +35,8 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
     bytes32 public immutable override attestTypeHash;
     address public immutable override ghostVaultFactory;
     address public immutable override triggerService;
+    /// @notice Primus zkTLS attestor trusted for Ethos score attestations (zero = Ethos claims off).
+    address public immutable override ethosAttestor;
 
     uint256 public constant MIN_TARGET = 0.01 ether;
     uint256 public constant MAX_TARGET = 10_000 ether;
@@ -44,6 +46,7 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
     uint64 public constant MIN_LOCK = 1 hours; // short minimum so the testnet demo can show both endings
     uint64 public constant MAX_LOCK = 730 days;
     uint16 public constant MAX_SLASH_BPS = 5000;
+    uint16 public constant MAX_ETHOS_SCORE = 2800;
 
     error ZeroAddress();
     error OutOfRange(string field);
@@ -94,6 +97,7 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         bytes32 attestTypeHash;
         address ghostVaultFactory;
         address triggerService;
+        address ethosAttestor;
     }
 
     constructor(Deps memory d) {
@@ -109,6 +113,7 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         attestTypeHash = d.attestTypeHash;
         ghostVaultFactory = d.ghostVaultFactory;
         triggerService = d.triggerService;
+        ethosAttestor = d.ethosAttestor;
         beacon = address(new UpgradeableBeacon(address(this), address(new SealedBondLauncher())));
     }
 
@@ -130,6 +135,7 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         if (c.bondBps < MIN_BOND_BPS || c.bondBps > MAX_BOND_BPS) revert OutOfRange("bondBps");
         if (c.lockDuration < MIN_LOCK || c.lockDuration > MAX_LOCK) revert OutOfRange("lockDuration");
         if (c.slashBps > MAX_SLASH_BPS) revert OutOfRange("slashBps");
+        if (c.ethosMinScore > MAX_ETHOS_SCORE) revert OutOfRange("ethosMinScore");
         if (ghostVaultFactory != address(0)) {
             if (c.noteSize == 0) revert OutOfRange("noteSize");
             if (c.epochLength < 600 || c.epochLength > 2_592_000) revert OutOfRange("epochLength");
@@ -226,8 +232,8 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
 
     function launcherDataSchema() external pure override returns (LauncherDataSchema memory schema) {
         schema.description =
-            "Sealed Dev Bond launch: the dev bonds a sealed, Flap-verified X account with a zero-knowledge proof before the raise opens. The dev's token share is locked until the unlock date; taking it out early reveals the X account on-chain, gives part of it to backers and sends the dev's BNB stake, plus any BNB others vouched, to the Ghost Dividends vault. Each sealed account builds a track record of bonds kept and broken without being named. Backers fund the pool; if the target is missed, contributions are refunded.";
-        FieldDescriptor[] memory f = new FieldDescriptor[](15);
+            "Sealed Dev Bond launch: the dev bonds a sealed, Flap-verified X account with a zero-knowledge proof before the raise opens. The dev's token share is locked until the unlock date; taking it out early reveals the X account on-chain, gives part of it to backers and sends the dev's BNB stake, plus any BNB others vouched, to the Ghost Dividends vault. Each sealed account builds a track record of bonds kept and broken without being named, and can privately prove an Ethos score floor through a Primus zkTLS attestation. Backers fund the pool; if the target is missed, contributions are refunded.";
+        FieldDescriptor[] memory f = new FieldDescriptor[](17);
         f[0] = FieldDescriptor("name", "string", "Token name", 0);
         f[1] = FieldDescriptor("symbol", "string", "Token symbol", 0);
         f[2] = FieldDescriptor("meta", "metadata", "Token details", 0);
@@ -242,7 +248,9 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         f[11] = FieldDescriptor("commitment", "uint256", "Sealed bond commitment (from bond-proof.json)", 0);
         f[12] = FieldDescriptor("xIdMax", "uint256", "Account-age bound (from bond-proof.json)", 0);
         f[13] = FieldDescriptor("repId", "uint256", "Sealed track-record ID (from bond-proof.json)", 0);
-        f[14] = FieldDescriptor("proof", "bytes", "Zero-knowledge bond proof (from bond-proof.json)", 0);
+        f[14] = FieldDescriptor("ethosMinScore", "uint16", "Ethos score floor proved privately, 0 = none (from bond-proof.json)", 0);
+        f[15] = FieldDescriptor("ethosTimestamp", "uint64", "Primus attestation time in ms (from bond-proof.json)", 0);
+        f[16] = FieldDescriptor("proof", "bytes", "Zero-knowledge bond proof (from bond-proof.json)", 0);
         schema.fields = f;
     }
 }

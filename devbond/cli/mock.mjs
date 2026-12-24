@@ -1,9 +1,17 @@
-// Builds a test vector with a local stand-in oracle key (NOT Flap's), for circuit and contract tests.
-import { privateKeyToAccount } from "viem/accounts";
+// Builds test vectors with local stand-in keys (NOT Flap's oracle, NOT a Primus attestor), for circuit and
+// contract tests. Writes Prover.toml (with an Ethos score attestation), Prover_noethos.toml (without) and the
+// JSON vector the contract tests read.
+import { privateKeyToAccount, sign } from "viem/accounts";
 import { writeFileSync } from "node:fs";
-import { XGENERAL_TYPES, bondSubstring, domainSeparator, proverInputs, dateToXIdBound } from "./lib.mjs";
+import { createHash } from "node:crypto";
+import { keccak256, bytesToHex } from "viem";
+import {
+  XGENERAL_TYPES, bondSubstring, domainSeparator, proverInputs, dateToXIdBound, primusPacked, ETHOS_URL_PREFIX,
+} from "./lib.mjs";
 
 const oracle = privateKeyToAccount("0x" + "11".repeat(32));
+const attestorKey = "0x" + "22".repeat(32);
+const attestor = privateKeyToAccount(attestorKey);
 const verifier = process.argv[2] || "0x236C4AF8e0674fB22a139DDE4C2A518CBA819932";
 const creator = process.argv[3] || "0x1000000000000000000000000000000000000001";
 const out = process.argv[4] || "../circuits/sealed_bond/Prover.toml";
@@ -13,8 +21,35 @@ const idSecret = "0x" + "cd".repeat(32);
 const attestation = { tweetId: 1870000000000000000n, xHandle: "flapdev_test", xId: 1234567890123456789n, substring: bondSubstring(secret) };
 const signature = await oracle.signTypedData({ domain, types: XGENERAL_TYPES, primaryType: "XGeneralProof", message: attestation });
 const xIdMax = dateToXIdBound(new Date("2025-01-01T00:00:00Z"));
-const r = await proverInputs({ secret, idSecret, attestation, signature, creator, domainSep: domainSeparator(domain), xIdMax });
+
+// Stand-in Primus attestation of Ethos's score for the same handle, in Primus's packed format.
+const score = "1650";
+const ethosAtt = {
+  recipient: creator,
+  request: [{ url: ETHOS_URL_PREFIX + attestation.xHandle, header: {}, method: "GET", body: "" }],
+  responseResolves: [{ oneUrlResponseResolve: [{ keyName: "score", parseType: "json", parsePath: "$.score" }] }],
+  data: JSON.stringify({ score: createHash("sha256").update(score).digest("hex") }),
+  attConditions: JSON.stringify([[{ op: "SHA256_EX", field: "score" }]]),
+  timestamp: 1797900000000, // ms, about a day before the contract tests' clock
+  additionParams: JSON.stringify({ algorithmType: "proxytls" }),
+};
+const sig = await sign({ hash: keccak256(bytesToHex(primusPacked(ethosAtt))), privateKey: attestorKey, to: "hex" });
+const ethos = { verification_type: ["HASH_COMPARISON"], public_data: [{ attestation: ethosAtt, signature: sig }], private_data: [{ id: "score", content: score }] };
+const minScore = 1600;
+
+const base = { secret, idSecret, attestation, signature, creator, domainSep: domainSeparator(domain), xIdMax };
+const r = await proverInputs({ ...base, ethos, minScore });
 writeFileSync(out, r.toml);
-const vec = { oracle: oracle.address, verifier, creator, secret, attestation: { ...attestation, tweetId: attestation.tweetId.toString(), xId: attestation.xId.toString() }, signature, domainSep: domainSeparator(domain), xIdMax: xIdMax.toString(), commitment: "0x" + r.commitment.toString(16).padStart(64, "0"), idSecret, repId: "0x" + r.repId.toString(16).padStart(64, "0") };
+const r0 = await proverInputs(base);
+writeFileSync(out.replace(/Prover\.toml$/, "Prover_noethos.toml"), r0.toml);
+const hex32 = (x) => "0x" + x.toString(16).padStart(64, "0");
+const vec = {
+  oracle: oracle.address, verifier, creator, secret,
+  attestation: { ...attestation, tweetId: attestation.tweetId.toString(), xId: attestation.xId.toString() },
+  signature, domainSep: domainSeparator(domain), xIdMax: xIdMax.toString(), commitment: hex32(r.commitment),
+  idSecret, repId: hex32(r.repId),
+  ethosAttestor: attestor.address, ethosMinScore: minScore, ethosTimestamp: String(ethosAtt.timestamp),
+};
+if (r.ethos.attestor !== attestor.address) throw new Error("attestor mismatch");
 writeFileSync(process.argv[5] || "test-vector.json", JSON.stringify(vec, null, 2));
 console.log(JSON.stringify(vec, null, 2));

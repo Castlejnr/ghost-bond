@@ -4,7 +4,7 @@ import {
   keccak256, encodePacked, toHex, hexToBytes, bytesToHex, hashTypedData, recoverPublicKey,
   getAddress, isHex,
 } from "viem";
-import { randomBytes } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
 
 export const PREFIX = "flapbond:";
 export const HANDLE_MAX = 15;
@@ -42,6 +42,75 @@ export function repIdOf(idSecret, xId) {
   const h = keccak256(encodePacked(["bytes32", "uint128"], [idSecret, BigInt(xId)]));
   return BigInt(h) >> 8n;
 }
+
+// ── Ethos score through Primus zkTLS (must match circuits/sealed_bond/src/ethos.nr) ──────────────────────
+export const ETHOS_URL_PREFIX = "https://api.ethos.network/api/v2/score/userkey?userkey=service:x.com:username:";
+export const ETHOS_REQ_SUFFIX = "{}GET"; // header ++ method ++ body as the Primus SDK serializes them
+export const ETHOS_RESOLVE = "score" + "json" + "$.score";
+const E = { COND_MAX: 160, ADD_MAX: 512, SCORE_MAX: 4 };
+const utf8 = (x) => new TextEncoder().encode(x);
+const headerString = (h) => (typeof h === "string" ? h : JSON.stringify(h ?? {}));
+
+/** Primus PrimusZKTLS.encodeAttestation, in JS (bytes that the attestor signs the keccak256 of). */
+export function primusPacked(att) {
+  const reqs = Array.isArray(att.request) ? att.request : [att.request];
+  const reqStr = reqs.map((r) => r.url + headerString(r.header) + r.method + (r.body ?? "")).join("");
+  const rr = Array.isArray(att.responseResolves) ? att.responseResolves : [att.responseResolves];
+  const resStr = rr.flatMap((x) => x.oneUrlResponseResolve ?? x).map((x) => x.keyName + x.parseType + x.parsePath).join("");
+  const ts = new Uint8Array(8);
+  new DataView(ts.buffer).setBigUint64(0, BigInt(att.timestamp));
+  return new Uint8Array([
+    ...hexToBytes(att.recipient), ...hexToBytes(keccak256(toHex(reqStr))), ...hexToBytes(keccak256(toHex(resStr))),
+    ...utf8(att.data), ...utf8(att.attConditions), ...ts, ...utf8(att.additionParams ?? ""),
+  ]);
+}
+
+/** Checks a Primus Ethos attestation against the bonded handle and builds the circuit's Ethos inputs. */
+export async function ethosInputs(file, handle, minScore) {
+  const pub = file.public_data[0];
+  const att = pub.attestation;
+  const reqs = Array.isArray(att.request) ? att.request : [att.request];
+  if (reqs.length !== 1) throw new Error("expected one request");
+  const r = reqs[0];
+  if (r.url !== ETHOS_URL_PREFIX + handle) throw new Error(`attestation is for ${r.url}, not the bonded handle @${handle}`);
+  if (headerString(r.header) + r.method + (r.body ?? "") !== ETHOS_REQ_SUFFIX) {
+    throw new Error(`request header/method/body "${headerString(r.header) + r.method + (r.body ?? "")}" differ from the circuit's "${ETHOS_REQ_SUFFIX}"`);
+  }
+  const score = String(file.private_data.find((d) => d.id === "score")?.content ?? "");
+  if (!/^(0|[1-9][0-9]{0,3})$/.test(score)) throw new Error("score content must be 1-4 digits");
+  if (Number(score) < Number(minScore)) throw new Error(`Ethos score ${score} is below ${minScore}`);
+  const sh = createHash("sha256").update(score).digest("hex");
+  if (att.data !== JSON.stringify({ score: sh })) throw new Error(`attested data ${att.data} is not the hashed score`);
+  const cond = utf8(att.attConditions), add = utf8(att.additionParams ?? "");
+  if (cond.length > E.COND_MAX || add.length > E.ADD_MAX) throw new Error("attConditions/additionParams too long for the circuit");
+  const digest = keccak256(bytesToHex(primusPacked(att)));
+  const sigHex = pub.signature ?? pub.signatures?.[0];
+  const pubKey = await recoverPublicKey({ hash: digest, signature: sigHex });
+  const pk = hexToBytes(pubKey).slice(1);
+  const sig = hexToBytes(sigHex);
+  let sBig = BigInt(bytesToHex(sig.slice(32, 64)));
+  if (sBig > SECP_N / 2n) sBig = SECP_N - sBig;
+  const pad = (u8, n) => { const o = new Array(n).fill(0); u8.forEach((b, i) => (o[i] = b)); return o; };
+  return {
+    attestor: BigInt(keccak256(bytesToHex(pk))) & ((1n << 160n) - 1n),
+    timestamp: BigInt(att.timestamp),
+    score: Number(score),
+    fields: {
+      e_recipient: [...hexToBytes(att.recipient)],
+      e_score: pad(utf8(score), E.SCORE_MAX), e_score_len: utf8(score).length,
+      e_cond: pad(cond, E.COND_MAX), e_cond_len: cond.length,
+      e_addition: pad(add, E.ADD_MAX), e_addition_len: add.length,
+      e_signature: [...sig.slice(0, 32), ...hexToBytes(toHex(sBig, { size: 32 }))],
+      e_pub_x: [...pk.slice(0, 32)], e_pub_y: [...pk.slice(32, 64)],
+    },
+  };
+}
+
+const ETHOS_EMPTY = {
+  e_recipient: new Array(20).fill(0), e_score: new Array(4).fill(0), e_score_len: 0,
+  e_cond: new Array(160).fill(0), e_cond_len: 0, e_addition: new Array(512).fill(0), e_addition_len: 0,
+  e_signature: new Array(64).fill(0), e_pub_x: new Array(32).fill(0), e_pub_y: new Array(32).fill(0),
+};
 
 /** EIP-712 domain separator from a domain object (name, version, chainId, verifyingContract). */
 export function domainSeparator(domain) {
@@ -84,7 +153,7 @@ export function splitHalves(hex32) {
 const SECP_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 
 /** Prover.toml for the circuit. */
-export async function proverInputs({ secret, idSecret, attestation, signature, creator, domainSep, typeHash = XGENERAL_TYPEHASH, xIdMax }) {
+export async function proverInputs({ secret, idSecret, attestation, signature, creator, domainSep, typeHash = XGENERAL_TYPEHASH, xIdMax, ethos = null, minScore = 0 }) {
   const a = attestation;
   if (a.substring !== bondSubstring(secret)) throw new Error("attested substring does not match this secret");
   if (a.xHandle !== a.xHandle.toLowerCase()) throw new Error("handle must be lowercase");
@@ -108,6 +177,9 @@ export async function proverInputs({ secret, idSecret, attestation, signature, c
   if (!idSecret) throw new Error("idSecret missing");
   const repId = repIdOf(idSecret, a.xId);
   const arr = (u8) => "[" + Array.from(u8).map((x) => `"${x}"`).join(", ") + "]";
+  const e = ethos ? await ethosInputs(ethos, a.xHandle, minScore) : null;
+  const ef = e ? e.fields : ETHOS_EMPTY;
+  const eLines = Object.entries(ef).map(([k, v]) => (Array.isArray(v) ? `${k} = ${arr(v)}` : `${k} = "${v}"`));
   const toml = [
     `secret = ${arr(hexToBytes(secret))}`,
     `x_id = "${BigInt(a.xId)}"`,
@@ -118,6 +190,7 @@ export async function proverInputs({ secret, idSecret, attestation, signature, c
     `oracle_pub_x = ${arr(pk.slice(0, 32))}`,
     `oracle_pub_y = ${arr(pk.slice(32, 64))}`,
     `id_secret = ${arr(hexToBytes(idSecret))}`,
+    ...eLines,
     `commitment = "${commitment}"`,
     `creator = "${BigInt(getAddress(creator))}"`,
     `domain_hi = "${dHi}"`,
@@ -127,8 +200,13 @@ export async function proverInputs({ secret, idSecret, attestation, signature, c
     `oracle_addr = "${oracleAddr}"`,
     `x_id_max = "${BigInt(xIdMax)}"`,
     `rep_id = "${repId}"`,
+    `ethos_on = "${e ? 1 : 0}"`,
+    `min_score = "${e ? BigInt(minScore) : 0n}"`,
+    `ethos_attestor = "${e ? e.attestor : 0n}"`,
+    `ethos_timestamp = "${e ? e.timestamp : 0n}"`,
   ].join("\n") + "\n";
-  return { toml, commitment, repId, oracleAddr: getAddress(toHex(oracleAddr, { size: 20 })), digest };
+  const ethosOut = e ? { minScore: Number(minScore), attestor: getAddress(toHex(e.attestor, { size: 20 })), timestamp: e.timestamp.toString() } : null;
+  return { toml, commitment, repId, ethos: ethosOut, oracleAddr: getAddress(toHex(oracleAddr, { size: 20 })), digest };
 }
 
 /** Approximate account-creation time for an X numeric user ID (snowflake IDs, used since 2013-2016). */
