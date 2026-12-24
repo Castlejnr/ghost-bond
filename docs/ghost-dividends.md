@@ -1,6 +1,11 @@
 # Ghost Dividends — private tax dividends for every holder
 
-**One line:** a Flap vault that turns a token's trading tax into BNB dividends that every holder can collect to a brand-new wallet, with a zero-knowledge ring proof, so nobody can tell which holder each payout belongs to.
+**One line:** private Vault claims for every holder: a Flap vault that turns a token's trading tax into BNB dividends that every holder can collect to a brand-new wallet, with a zero-knowledge ring proof, so nobody can tell which holder each payout belongs to.
+
+## Flap bonus items covered
+
+- **Private Vault claims** (named in Flap's bonus list): every dividend claim from the vault is private. A zero-knowledge ring proof shows the claimer owns one of the shielded notes without revealing which, and pays out to any fresh wallet.
+- **Hidden developer identity** (Sealed Dev Bond, the launch side of this entry): the dev's X account stays sealed behind a zero-knowledge proof and is only revealed if they break a rule the contract can check.
 
 ## The problem
 
