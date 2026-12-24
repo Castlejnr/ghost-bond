@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ghost Bond relayer</title>
+<meta name="description" content="Gas relayer for Ghost Dividends private claims on Flap (BNB Chain testnet).">
+<style>
+  :root { color-scheme: dark; --bg:#07090f; --fg:#e9eef7; --muted:#8a94a8; --line:rgba(255,255,255,.10); --ok:#39d98a; --bad:#ff6b6b; --accent:#8b7bff; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--fg);
+         background: radial-gradient(900px 500px at 15% -10%, rgba(139,123,255,.28), transparent 60%),
+                     radial-gradient(700px 500px at 100% 10%, rgba(57,217,138,.16), transparent 60%), var(--bg); }
+  nav { position:sticky; top:14px; z-index:5; margin:14px auto 0; width:min(720px, calc(100% - 28px)); display:flex; align-items:center; justify-content:space-between;
+        padding:10px 16px; border-radius:999px; border:1px solid rgba(255,255,255,.18);
+        background:linear-gradient(135deg, rgba(255,255,255,.14), rgba(255,255,255,.04));
+        backdrop-filter:blur(18px) saturate(170%); -webkit-backdrop-filter:blur(18px) saturate(170%);
+        box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 10px 30px rgba(0,0,0,.35); }
+  nav b { letter-spacing:.2px; }
+  nav a { color:var(--fg); text-decoration:none; opacity:.85; font-size:14px; }
+  nav a:hover { opacity:1; }
+  main { width:min(720px, calc(100% - 28px)); margin:40px auto 60px; }
+  h1 { font-size:28px; margin:0 0 6px; }
+  p.lead { color:var(--muted); margin:0 0 24px; }
+  .card { border:1px solid var(--line); border-radius:18px; background:rgba(255,255,255,.035); padding:18px 20px; margin-bottom:16px; }
+  .status { display:flex; align-items:center; gap:10px; font-weight:600; }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--muted); box-shadow:0 0 0 4px rgba(138,148,168,.15); }
+  .dot.ok { background:var(--ok); box-shadow:0 0 0 4px rgba(57,217,138,.18); }
+  .dot.bad { background:var(--bad); box-shadow:0 0 0 4px rgba(255,107,107,.18); }
+  dl { display:grid; grid-template-columns:150px 1fr; gap:10px 14px; margin:0; }
+  dt { color:var(--muted); }
+  dd { margin:0; word-break:break-all; }
+  code { font:13px ui-monospace,SFMono-Regular,Menlo,monospace; }
+  a { color:#b9b0ff; }
+  ul { margin:6px 0 0; padding-left:20px; color:var(--muted); }
+  footer { color:var(--muted); font-size:13px; text-align:center; margin-top:28px; }
+</style>
+</head>
+<body>
+<nav><b>Ghost Bond</b><a href="https://github.com/Castlejnr/ghost-bond" rel="noopener">Source</a></nav>
+<main>
+  <h1>Claim relayer</h1>
+  <p class="lead">Sends Ghost Dividends private claims on Flap and pays the gas, so a payout wallet never needs BNB. Its small fee is signed into each claim and taken from the payout.</p>
+
+  <div class="card"><div class="status"><span id="dot" class="dot"></span><span id="state">Checking…</span></div></div>
+
+  <div class="card">
+    <dl>
+      <dt>Network</dt><dd>BNB Chain testnet (chain 97)</dd>
+      <dt>Relayer wallet</dt><dd><code id="addr">…</code></dd>
+      <dt>Gas balance</dt><dd id="bal">…</dd>
+      <dt>Fee per claim</dt><dd id="fee">…</dd>
+      <dt>Vault factory</dt><dd><a href="https://testnet.bscscan.com/address/0xF56aA4fe4EabC09136D9539253F6171D48538Aac" rel="noopener"><code>0xF56aA4fe4EabC09136D9539253F6171D48538Aac</code></a></dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <b>Endpoints</b>
+    <ul>
+      <li><code>GET /api/info</code>: relayer address, fee and balance</li>
+      <li><code>POST /api/relay</code>: a ring-signed claim; the relayer checks it on-chain first and sends it only if it would succeed</li>
+    </ul>
+  </div>
+
+  <footer>The relayer can't change who gets paid: the payout wallet and fee are part of the signed claim.</footer>
+</main>
+<script>
+  const fmt = (wei) => (Number(BigInt(wei) / 10n ** 12n) / 1e6).toLocaleString(undefined, { maximumFractionDigits: 6 }) + " tBNB";
+  fetch("/api/info", { cache: "no-store" }).then(r => r.ok ? r.json() : Promise.reject(r.status)).then(d => {
+    document.getElementById("dot").className = "dot ok";
+    document.getElementById("state").textContent = "Online";
+    const a = document.getElementById("addr");
+    a.innerHTML = "";
+    const link = document.createElement("a");
+    link.href = "https://testnet.bscscan.com/address/" + d.relayer; link.rel = "noopener"; link.textContent = d.relayer;
+    a.appendChild(link);
+    document.getElementById("bal").textContent = fmt(d.balance);
+    document.getElementById("fee").textContent = fmt(d.fee);
+  }).catch(() => {
+    document.getElementById("dot").className = "dot bad";
+    document.getElementById("state").textContent = "Offline";
+  });
+</script>
+</body>
+</html>

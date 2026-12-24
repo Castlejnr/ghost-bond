@@ -1,8 +1,18 @@
-# Ghost Dividends — demo video script (about 2 minutes)
+# Ghost Bond: demo video script (about 2 minutes)
 
-1. **Problem (15 s).** Show a normal tax-dividend token on a block explorer: every payout goes from the vault to a holder's wallet, so anyone can see who holds and earns what.
-2. **Shield (25 s).** In the Flap vault panel: make a ghost key, save it, and shield 2 notes. Point out that the shield transaction is public, but the ghost keys are only curve points.
-3. **Earn (20 s).** Tax arrives in the vault. The epoch countdown runs out and someone presses Close epoch (or the Flap Trigger does it). The panel shows the share per note.
-4. **Ghost claim (40 s).** Paste a brand-new wallet address, choose Relayer, and press Ghost claim. In the explorer, show the claim transaction: it names a ring of notes and the fresh wallet, but nothing ties it to the holder's wallet. Show that a second claim for the same note is refused (key image already used).
-5. **How (20 s).** Explain the ring signature: a zero-knowledge proof of "one of these notes is mine". It runs in plain TypeScript inside Flap's UI template and is checked by BNB Chain's curve precompiles. No trusted setup.
-6. **Close (10 s).** Private Vault claims, for every holder, including people who bought on the market.
+Record on BNB testnet inside the Flap preview, after the joint Pool Launch token is live. Screen only, with a voice-over. Keep wallets on testnet.
+
+| # | Time | On screen | Voice-over |
+|---|---|---|---|
+| 1 | 0:00–0:15 | A normal tax-dividend token on BscScan: payouts going vault → named wallets. | "On most tax tokens, every dividend lands in a wallet anyone can look up. Who holds, who earns and how much is all public." |
+| 2 | 0:15–0:35 | Sealed Dev Bond Launcher page: the bond shows **Sealed**, account at least 30 days old, X handle hidden. | "Ghost Bond launches with a Sealed Dev Bond. The dev bonds a real X account with a zero-knowledge proof. Buyers see that a real account is behind the launch, but not which one." |
+| 3 | 0:35–0:50 | The raise fills and the Pool Launch token goes live, with Ghost Dividends in its vault slot. | "When the raise fills, Flap's Pool Launch creates the token. Its tax goes straight into the Ghost Dividends vault." |
+| 4 | 0:50–1:10 | Vault panel: make a ghost key, save it, shield 2 notes. Then a few buys and sells; the vault balance rises. | "Holders shield their tokens as notes, each tied to a ghost key that's just a point on a curve. Trading tax flows in." |
+| 5 | 1:10–1:20 | Epoch countdown ends; Close epoch is pressed; the panel shows the share per note. | "Each round, the vault splits what came in across every note that waited a full round." |
+| 6 | 1:20–1:45 | Paste a brand-new wallet, choose Relayer, press Ghost claim. BscScan shows the claim tx: a ring of notes and the fresh wallet, paid by the relayer. A second claim for the same note is refused. | "The claim goes to a wallet that has never been used, and the relayer pays the gas. The transaction proves one of these notes is mine without saying which. Claiming twice is refused." |
+| 7 | 1:45–1:55 | The bond page: an early exit flips the status to **Broken** and reveals the handle; part of the penalty lands in the vault. | "If the dev breaks the bond by pulling out early, the X account is revealed, and part of the penalty goes to holders like tax." |
+| 8 | 1:55–2:00 | Repo and preview link. | "Private Vault claims for every holder, and a dev who can stay anonymous but not unaccountable. Built on Flap." |
+
+Notes for recording:
+- The ring signature runs in plain TypeScript in Flap's UI template, and BNB Chain's curve precompiles check it on-chain. No trusted setup.
+- If the joint token isn't live yet, steps 4–6 can use the demo vault (`0x0f9a86C4Da1f22216F466B39ee0728Fa0a33CD36`).
