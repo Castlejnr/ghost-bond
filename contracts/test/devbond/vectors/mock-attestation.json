@@ -7,16 +7,17 @@
     "tweetId": "1870000000000000000",
     "xHandle": "flapdev_test",
     "xId": "1234567890123456789",
-    "substring": "flapbond:7d3a608bb850f47c2d77d6be73b8f93c94a80264"
+    "substring": "bullet merge visa power pig bunker trim drill"
   },
-  "signature": "0xd88ba379cee959e817fbd159f1a68ae82220a87c889e9a5431a07f978889236e721934934f3c502d109aceb0baef69bbaeb2aa162a034769f53c3b61802edb9d1b",
+  "signature": "0xe38119ef63b312bbe8c22ba7c8f760e993eec24ead1c350e97ff20a6810e9a093a163b3b57f31da82fd378ba32f59ee074e4bb2a9f6e2cbab1ef42491c2577671c",
   "domainSep": "0x853d04a8e4ef3122527c2136d44b21ee338be170a699394ecd8d0cd1a3dd22db",
   "xIdMax": "1874244142494646272",
-  "commitment": "0x00049325a74edee2e6288b66016e303586fa8caed928e8ed2bdcf96b1db1b96d",
+  "commitment": "0x0050eb0f9a044ce25ef23469ebbe514689944b70207c5fd81b4deec26a1abae1",
   "idSecret": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
   "repId": "0x009cf929e91926e2b79364905a16d9c2ceb74a8a3b2c9b694d69bcb9a0151467",
   "burnedRoot": "0x0c6bd69ec2bd83283b3e5b8a7b912c9397467fc5ed96e4a22df0be5916ec3eec",
   "ethosAttestor": "0x1563915e194D8CfBA1943570603F7606A3115508",
   "ethosMinScore": 1600,
-  "ethosTimestamp": "1797900000000"
+  "ethosTimestamp": "1797900000000",
+  "xSessionTimestamp": "1797910000000"
 }

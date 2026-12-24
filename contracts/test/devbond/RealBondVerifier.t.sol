@@ -21,11 +21,20 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
     bytes32 constant TYPEHASH = keccak256("XGeneralProof(uint128 tweetId,string xHandle,uint128 xId,string substring)");
     string constant PROOF = "test/devbond/vectors/generated/proof.hex";
     string constant INPUTS = "test/devbond/vectors/generated/public_inputs.hex";
+    string constant PROOF_XS = "test/devbond/vectors/generated/proof_xsession.hex";
+    string constant INPUTS_XS = "test/devbond/vectors/generated/public_inputs_xsession.hex";
     // The generated HonkVerifier needs solc >= 0.8.27 (this project pins 0.8.26), so it is compiled on its own
     // in devbond/verifier/ and loaded from its linked creation code (BondVerifierLoader).
 
     function _load() internal returns (bool ok, address verifier, bytes memory proof, bytes32[] memory pi) {
-        try this.readGenerated() returns (bytes memory p, bytes memory raw) {
+        return _load(PROOF, INPUTS);
+    }
+
+    function _load(string memory proofFile, string memory inputsFile)
+        internal
+        returns (bool ok, address verifier, bytes memory proof, bytes32[] memory pi)
+    {
+        try this.readGenerated(proofFile, inputsFile) returns (bytes memory p, bytes memory raw) {
             verifier = _deployBondVerifier(true);
             proof = p;
             pi = new bytes32[](raw.length / 32);
@@ -42,10 +51,14 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
         }
     }
 
-    function readGenerated() external view returns (bytes memory proof, bytes memory raw) {
+    function readGenerated(string memory proofFile, string memory inputsFile)
+        external
+        view
+        returns (bytes memory proof, bytes memory raw)
+    {
         vm.readFile(LINKED_VERIFIER);
-        proof = vm.parseBytes(vm.readFile(PROOF));
-        raw = vm.parseBytes(vm.readFile(INPUTS));
+        proof = vm.parseBytes(vm.readFile(proofFile));
+        raw = vm.parseBytes(vm.readFile(inputsFile));
     }
 
     function test_realProof_verifies_andTamperingFails() public {
@@ -55,7 +68,7 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
             return;
         }
         string memory j = vm.readFile("test/devbond/vectors/mock-attestation.json");
-        assertEq(pi.length, 14, "14 public inputs");
+        assertEq(pi.length, 16, "16 public inputs");
         assertEq(uint256(pi[13]), uint256(j.readBytes32(".burnedRoot")), "burned-list root");
         assertEq(uint256(pi[9]), 1, "Ethos claim on");
         assertEq(uint256(pi[10]), j.readUint(".ethosMinScore"), "Ethos floor");
@@ -79,6 +92,23 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
             vm.skip(true);
             return;
         }
+        _create(verifier, proof, false);
+    }
+
+    /// @notice The no-post path: a real proof from a (stand-in) Primus attestation of X's API for the
+    ///         signed-in session, so the dev never posted anything.
+    function test_realProof_noPost_createsLauncher() public {
+        (bool ok, address verifier, bytes memory proof, bytes32[] memory pi) = _load(PROOF_XS, INPUTS_XS);
+        if (!ok) {
+            vm.skip(true);
+            return;
+        }
+        assertEq(uint256(pi[14]), 1, "no-post source");
+        SealedBondLauncher l = _create(verifier, proof, true);
+        assertEq(l.xSource(), 1);
+    }
+
+    function _create(address verifier, bytes memory proof, bool noPost) internal returns (SealedBondLauncher l) {
         vm.chainId(97);
         vm.warp(1_798_000_000);
         string memory j = vm.readFile("test/devbond/vectors/mock-attestation.json");
@@ -114,14 +144,17 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
         c.repId = uint256(j.readBytes32(".repId"));
         c.ethosMinScore = uint16(j.readUint(".ethosMinScore"));
         c.ethosTimestamp = uint64(vm.parseUint(j.readString(".ethosTimestamp")));
+        if (noPost) {
+            c.xSource = 1;
+            c.xTimestamp = uint64(vm.parseUint(j.readString(".xSessionTimestamp")));
+        }
         c.burnedRoot = bl.root(); // the empty list: Solidity's Poseidon2 root must equal the circuit's
         c.proof = proof;
         address dev = j.readAddress(".creator");
         vm.deal(dev, 1 ether);
         vm.startPrank(dev);
         uint256 g = gasleft();
-        SealedBondLauncher l =
-            SealedBondLauncher(payable(portal.newLauncher{value: f.quoteCreationFee()}(address(f), abi.encode(c))));
+        l = SealedBondLauncher(payable(portal.newLauncher{value: f.quoteCreationFee()}(address(f), abi.encode(c))));
         emit log_named_uint("gas: create launcher with real bond proof", g - gasleft());
         vm.stopPrank();
         assertEq(l.commitment(), c.commitment);

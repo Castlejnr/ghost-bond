@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Sealed Dev Bond: dev-side helper.
 //
-//   node bond.mjs secret                         new bond secret + the line to tweet
+//   node bond.mjs identity                       make bond-identity.json (once) and print the 8-word code to post
 //   node bond.mjs attest <tweetId>               ask Flap's X Verifier oracle to attest that tweet (chain 97)
 //   node bond.mjs prove --creator 0x.. --before 2025-01-01
 //                                                build the zero-knowledge bond proof (needs nargo + bb).
@@ -9,19 +9,25 @@
 //                                                (e.g. 1 or 3 years back) shows a stronger age on the page.
 //                                                --ethos ethos-attestation.json --min-score 1200 adds a private
 //                                                Ethos score floor (attestation from devbond/primus/ethos.mjs).
+//                                                --x-session x-session.json proves the X account with no post at
+//                                                all: a Primus attestation of X's own API for your signed-in
+//                                                session (from devbond/primus/xsession.mjs). No attestation.json
+//                                                is needed then.
 //   node bond.mjs exit-args                      the arguments for earlyExit (this REVEALS the X account)
 //
-// Files (all in the working folder, keep bond-secret.json and bond-identity.json private):
-//   bond-secret.json    one per launch, opens this bond
-//   bond-identity.json  made once, reuse it for every launch from the same X account: it ties your
-//                       launches to one sealed track record (bonds kept and broken) without naming you
-//   attestation.json, bond-proof.json
+// Files (all in the working folder, keep bond-identity.json and bond-secret.json private):
+//   bond-identity.json  made once per X account. It picks your 8-word code (post it once, ever) and ties
+//                       your launches to one sealed track record without naming you
+//   attestation.json    the X Verifier's signature over that post. Get it once; delete the post afterwards:
+//                       every later launch reuses this file, so no post lines up in time with a launch
+//   bond-secret.json    one per launch (made by prove), opens that launch's commitment on an early exit
+//   bond-proof.json
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createPublicClient, http, parseAbi, getAddress, toHex } from "viem";
 import { bscTestnet } from "viem/chains";
 import {
-  newSecret, bondSubstring, proverInputs, domainSeparator, attestationDigest, dateToXIdBound, xIdToDate,
+  newSecret, bondCode, proverInputs, xSessionInputs, domainSeparator, attestationDigest, dateToXIdBound, xIdToDate,
   XGENERAL_TYPEHASH,
 } from "./lib.mjs";
 import { recoverAddress } from "viem";
@@ -43,6 +49,7 @@ const burnAbi = parseAbi([
 ]);
 const abi = parseAbi([
   "function oracleKey() view returns (address)",
+  "function attestDomain() view returns (bytes32)",
   "function eip712Domain() view returns (bytes1 fields, string name, string version, uint256 chainId, address verifyingContract, bytes32 salt, uint256[] extensions)",
 ]);
 
@@ -65,25 +72,21 @@ async function resolveDomain(att, sig) {
 }
 
 const cmd = args[0];
-if (cmd === "secret") {
-  if (existsSync("bond-secret.json") && !args.includes("--force")) throw new Error("bond-secret.json exists (use --force to replace)");
-  const secret = newSecret();
-  writeFileSync("bond-secret.json", JSON.stringify({ secret }, null, 2));
-  console.log("Saved bond-secret.json. Keep it private and backed up: it is the only way to open the bond.\n");
-  console.log("Post this from the X account you are bonding (the code must appear exactly as written):\n");
-  console.log(`Bonding my X account to a Flap launch 🦋 ${bondSubstring(secret)}`);
-  console.log("\nThe code says nothing about which launch. You can delete the tweet once it is attested.");
-  if (!existsSync("bond-identity.json")) {
-    writeFileSync("bond-identity.json", JSON.stringify({ idSecret: newSecret() }, null, 2));
-    console.log("\nAlso made bond-identity.json. Keep it and reuse it for later launches: your kept bonds build one sealed track record.");
-  }
+if (cmd === "identity" || cmd === "secret") {
+  if (!existsSync("bond-identity.json")) writeFileSync("bond-identity.json", JSON.stringify({ idSecret: newSecret() }, null, 2));
+  const { idSecret } = read("bond-identity.json");
+  console.log("bond-identity.json is your sealed identity: keep it private and backed up, and reuse it for every launch.\n");
+  console.log("Post these 8 words once from the X account you are bonding, inside any normal post, exactly as written:\n");
+  console.log(`  ${bondCode(idSecret)}`);
+  console.log("\nThere is no label, so nobody can search X for bond posts. After `attest`, delete the post: every later");
+  console.log("launch reuses attestation.json, so no post ever lines up with a launch.");
 } else if (cmd === "attest") {
   const tweetId = args[1];
   if (!/^\d+$/.test(tweetId || "")) throw new Error("usage: attest <numeric tweet id>");
-  const { secret } = read("bond-secret.json");
+  const { idSecret } = read("bond-identity.json");
   const res = await fetch(`${ORACLE_API}?chain_id=97`, {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ tweet_id: tweetId, substring: bondSubstring(secret) }),
+    body: JSON.stringify({ tweet_id: tweetId, substring: bondCode(idSecret) }),
   });
   const j = await res.json();
   if (!res.ok) throw new Error(`oracle ${res.status}: ${JSON.stringify(j)}`);
@@ -92,15 +95,29 @@ if (cmd === "secret") {
   writeFileSync("attestation.json", JSON.stringify(att, null, 2));
   const born = xIdToDate(att.xId);
   console.log(`Attested @${att.xHandle} (account created ${born ? "about " + born.toISOString().slice(0, 10) : "before 2013"}). Saved attestation.json.`);
+  console.log("You can delete the post now. Keep attestation.json with bond-identity.json for later launches.");
 } else if (cmd === "prove") {
   const creator = getAddress(flag("--creator"));
   const before = new Date(flag("--before", new Date(Date.now() - 31 * 864e5).toISOString()));
-  const { secret } = read("bond-secret.json");
-  if (!existsSync("bond-identity.json")) writeFileSync("bond-identity.json", JSON.stringify({ idSecret: newSecret() }, null, 2));
+  // a fresh per-launch secret: launches from the same account can't be linked through their commitments
+  if (existsSync("bond-secret.json") && !args.includes("--new-launch")) throw new Error("bond-secret.json exists from an earlier launch: move it away (it opens that launch) or pass --new-launch");
+  const secret = newSecret();
   const { idSecret } = read("bond-identity.json");
-  const a = read("attestation.json");
-  const att = { tweetId: BigInt(a.tweetId), xHandle: a.xHandle, xId: BigInt(a.xId), substring: a.substring };
-  const { d } = flag("--domain") ? { d: flag("--domain") } : await resolveDomain(att, a.signature);
+  const sessionFile = flag("--x-session");
+  const xSession = sessionFile ? read(sessionFile) : null;
+  let att, a = null, d, oracle = null;
+  if (xSession) {
+    const xs = await xSessionInputs(xSession);
+    att = { tweetId: 0n, xHandle: xs.xHandle, xId: xs.xId, substring: "" };
+    d = await client().readContract({ address: flag("--factory", FACTORY), abi, functionName: "attestDomain" });
+    oracle = await client().readContract({ address: X_VERIFIER, abi, functionName: "oracleKey" });
+  } else {
+    a = read("attestation.json");
+    att = { tweetId: BigInt(a.tweetId), xHandle: a.xHandle, xId: BigInt(a.xId), substring: a.substring };
+    ({ d } = flag("--domain") ? { d: flag("--domain") } : await resolveDomain(att, a.signature));
+  }
+  // the account goes in the private secret file too, so an exit never needs the post or the session again
+  writeFileSync(`bond-secret.json`, JSON.stringify({ secret, creator, xHandle: att.xHandle, xId: att.xId.toString() }, null, 2));
   const xIdMax = dateToXIdBound(before);
   const ethosFile = flag("--ethos");
   const ethos = ethosFile ? read(ethosFile) : null;
@@ -112,22 +129,22 @@ if (cmd === "secret") {
   const [listed, lowIndex, low, path, root] = await client().readContract({ address: bl, abi: burnAbi, functionName: "witness", args: [att.xId] });
   if (listed) throw new Error("this X account broke a bond before: it is on the burned list and can't bond again");
   const burned = { lowValue: low.value, lowNextIndex: BigInt(low.nextIndex), lowNextValue: low.nextValue, lowIndex: Number(lowIndex), path: path.map((x) => toHex(x, { size: 32 })), root: toHex(root, { size: 32 }) };
-  const r = await proverInputs({ secret, idSecret, ethos, minScore, burned, attestation: att, signature: a.signature, creator, domainSep: d, xIdMax });
+  const r = await proverInputs({ secret, idSecret, ethos, minScore, burned, attestation: xSession ? null : att, signature: a?.signature, xSession, oracle, creator, domainSep: d, xIdMax });
   writeFileSync(CIRCUIT + "Prover.toml", r.toml);
   const nargo = process.env.NARGO || "nargo", bb = process.env.BB || "bb";
   execFileSync(nargo, ["execute"], { cwd: CIRCUIT, stdio: "inherit" });
   execFileSync(bb, ["prove", "-b", "target/sealed_bond.json", "-w", "target/sealed_bond.gz", "-o", "target/proof", "--write_vk", "-t", "evm"], { cwd: CIRCUIT, stdio: "inherit" });
   const proof = toHex(readFileSync(CIRCUIT + "target/proof/proof"));
-  const out = { creator, commitment: toHex(r.commitment, { size: 32 }), repId: toHex(r.repId, { size: 32 }), ethosMinScore: r.ethos?.minScore ?? 0, ethosTimestamp: r.ethos?.timestamp ?? "0", burnedRoot: r.burnedRoot, xIdMax: xIdMax.toString(), accountBefore: before.toISOString(), domain: d, oracle: r.oracleAddr, proof };
+  const out = { creator, commitment: toHex(r.commitment, { size: 32 }), repId: toHex(r.repId, { size: 32 }), ethosMinScore: r.ethos?.minScore ?? 0, ethosTimestamp: r.ethos?.timestamp ?? "0", xSource: xSession ? 1 : 0, xTimestamp: r.xSession?.timestamp ?? "0", burnedRoot: r.burnedRoot, xIdMax: xIdMax.toString(), accountBefore: before.toISOString(), domain: d, oracle: r.oracleAddr, proof };
   writeFileSync("bond-proof.json", JSON.stringify(out, null, 2));
   console.log(`Saved bond-proof.json. Paste it into the Sealed Bond app to post the bond (creator ${creator}).`);
 } else if (cmd === "exit-args") {
-  const { secret } = read("bond-secret.json");
-  const a = read("attestation.json");
-  console.log("WARNING: calling earlyExit with these publishes your X account on-chain for good.\n");
+  const a = read("bond-secret.json");
+  const { secret } = a;
+  console.log("WARNING: calling earlyExit with these publishes your X account on-chain for good, and burns it for future bonds.\n");
   const bl = await client().readContract({ address: flag("--factory", FACTORY), abi: burnAbi, functionName: "burnList" });
   const [burnLowIndex] = await client().readContract({ address: bl, abi: burnAbi, functionName: "findLow", args: [BigInt(a.xId)] });
-  console.log(JSON.stringify({ proof: { tweetId: a.tweetId, xHandle: a.xHandle, xId: a.xId, substring: a.substring }, signature: a.signature, secret, burnLowIndex }, null, 2));
+  console.log(JSON.stringify({ xHandle: a.xHandle, xId: a.xId, secret, burnLowIndex }, null, 2));
 } else {
   console.log(readFileSync(new URL(import.meta.url)).toString().split("\n").slice(1, 12).join("\n"));
 }

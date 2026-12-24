@@ -1,12 +1,18 @@
 // Sealed Dev Bond: setup proof.
 //
-// Proves, without revealing the X account, that:
+// Proves, without revealing the X account, that the dev controls it, one of two ways (x_source):
+//   x_source = 0, bond post: steps 1-2 below (Flap's X Verifier);
+//   x_source = 1, no post: a Primus zkTLS attestor signed what X's API returned to the dev's signed-in
+//                 session (see xsession.nr). Nothing is ever posted.
+// and in both cases steps 3-7:
 //   1. Flap's X Verifier oracle signed an XGeneralProof attestation
 //      {tweetId, xHandle, xId, substring} (EIP-712, secp256k1 ECDSA);
-//   2. the attested substring is "flapbond:" + hex(keccak256(secret)[0..20]),
-//      so only the person who made the tweet can know `secret`;
-//   3. commitment == keccak256(secret ++ uint128(xId) ++ address(creator)) >> 8,
-//      binding the sealed account to this launch's creator;
+//   2. the attested substring is the dev's bond code: 8 ordinary BIP-39 words picked by
+//      keccak256(id_secret) (88 bits), so only the person who posted it knows id_secret. There is no
+//      label to search for, and the same post serves every later launch (it can be deleted once attested);
+//   3. commitment == keccak256(secret ++ uint128(xId) ++ address(creator) ++ keccak256(handle)) >> 8,
+//      binding the sealed account to this launch's creator. A fresh `secret` per launch keeps launches of
+//      the same account unlinkable through the commitment. Revealing (secret, xId, handle) opens it;
 //   4. xId < x_id_max (X hands out account IDs in increasing order, so this is
 //      an account-age bound: the account existed before the date x_id_max maps to);
 //   5. rep_id == keccak256(id_secret ++ uint128(xId)) >> 8: a pseudonymous ID for the
@@ -22,28 +28,45 @@
 
 use keccak256::keccak256;
 mod ethos;
+mod words;
+mod xsession;
 mod burned;
 
 global HANDLE_MAX: u32 = 15; // X handles are at most 15 characters
-global PREFIX: [u8; 9] = [102, 108, 97, 112, 98, 111, 110, 100, 58]; // "flapbond:"
-global SUB_LEN: u32 = 49; // 9 + 40 hex chars
+global CODE_WORDS: u32 = 8;
+global SUB_MAX: u32 = 71; // 8 words of up to 8 letters + 7 spaces
 
-fn hex_char(n: u8) -> u8 {
-    if n < 10 { 48 + n } else { 87 + n } // '0'..'9', 'a'..'f'
-}
-
-/// The attested substring for a secret: "flapbond:" + 40 lowercase hex chars.
-pub fn bond_substring(secret: [u8; 32]) -> [u8; SUB_LEN] {
-    let n = keccak256(secret, 32);
-    let mut out = [0 as u8; SUB_LEN];
-    for i in 0..9 {
-        out[i] = PREFIX[i];
+/// The dev's bond code: 8 BIP-39 words, lowercase, single spaces. Word i is bits [11i, 11i + 11) of
+/// keccak256(id_secret), big-endian.
+pub fn bond_code(id_secret: [u8; 32]) -> ([u8; SUB_MAX], u32) {
+    let n = keccak256(id_secret, 32);
+    // first 11 bytes = 88 bits
+    let mut acc: Field = 0;
+    for i in 0..11 {
+        acc = acc * 256 + n[i] as Field;
     }
-    for i in 0..20 {
-        out[9 + 2 * i] = hex_char(n[i] >> 4);
-        out[10 + 2 * i] = hex_char(n[i] & 15);
+    let bits: [bool; 88] = acc.to_be_bits();
+    let mut out = [0 as u8; SUB_MAX];
+    let mut pos: u32 = 0;
+    for w in 0..CODE_WORDS {
+        let mut idx: u32 = 0;
+        for b in 0..11 {
+            idx = idx * 2 + (if bits[11 * w + b] { 1 } else { 0 });
+        }
+        if w > 0 {
+            out[pos] = 32;
+            pos += 1;
+        }
+        let word = words::WORDS[idx];
+        let wl = words::WORD_LEN[idx] as u32;
+        for c in 0..8 {
+            if c < wl {
+                out[pos + c] = word[c];
+            }
+        }
+        pos += wl;
     }
-    out
+    (out, pos)
 }
 
 fn u128_to_32(x: u128) -> [u8; 32] {
@@ -75,10 +98,10 @@ fn top31(h: [u8; 32]) -> Field {
     acc
 }
 
-pub fn commitment_of(secret: [u8; 32], x_id: u128, creator: Field) -> Field {
+pub fn commitment_of(secret: [u8; 32], x_id: u128, creator: Field, handle_hash: [u8; 32]) -> Field {
     let xb: [u8; 16] = (x_id as Field).to_be_bytes();
     let cb: [u8; 20] = creator.to_be_bytes();
-    let mut pre = [0 as u8; 68];
+    let mut pre = [0 as u8; 100];
     for i in 0..32 {
         pre[i] = secret[i];
     }
@@ -88,7 +111,10 @@ pub fn commitment_of(secret: [u8; 32], x_id: u128, creator: Field) -> Field {
     for i in 0..20 {
         pre[48 + i] = cb[i];
     }
-    top31(keccak256(pre, 68))
+    for i in 0..32 {
+        pre[68 + i] = handle_hash[i];
+    }
+    top31(keccak256(pre, 100))
 }
 
 pub fn rep_id_of(id_secret: [u8; 32], x_id: u128) -> Field {
@@ -110,10 +136,11 @@ pub fn eip712_digest(
     handle: [u8; HANDLE_MAX],
     handle_len: u32,
     x_id: u128,
-    substring: [u8; SUB_LEN],
+    substring: [u8; SUB_MAX],
+    sub_len: u32,
 ) -> [u8; 32] {
     let handle_hash = keccak256(handle, handle_len);
-    let sub_hash = keccak256(substring, SUB_LEN);
+    let sub_hash = keccak256(substring, sub_len);
     let t = u128_to_32(tweet_id);
     let x = u128_to_32(x_id);
     let mut s = [0 as u8; 160];
@@ -157,6 +184,17 @@ fn main(
     e_signature: [u8; 64],
     e_pub_x: [u8; 32],
     e_pub_y: [u8; 32],
+    // private: Primus X-session attestation (all zero when x_source = 0)
+    s_recipient: [u8; 20],
+    s_req: [u8; 1600],
+    s_req_len: u32,
+    s_cond: [u8; 200],
+    s_cond_len: u32,
+    s_addition: [u8; 512],
+    s_addition_len: u32,
+    s_signature: [u8; 64],
+    s_pub_x: [u8; 32],
+    s_pub_y: [u8; 32],
     // private: burned-list non-membership witness
     b_low_value: Field,
     b_low_next_index: Field,
@@ -178,6 +216,8 @@ fn main(
     ethos_attestor: pub Field,
     ethos_timestamp: pub Field,
     burned_root: pub Field,
+    x_source: pub Field,
+    x_timestamp: pub Field,
 ) {
     // handle: 1..15 bytes, zero padded
     assert((handle_len >= 1) & (handle_len <= HANDLE_MAX));
@@ -187,34 +227,34 @@ fn main(
         }
     }
 
-    // 1-2. the oracle signed the attestation for this secret's substring
-    let substring = bond_substring(secret);
-    let digest = eip712_digest(
-        halves_to_32(domain_hi, domain_lo),
-        halves_to_32(type_hi, type_lo),
-        tweet_id,
-        handle,
-        handle_len,
-        x_id,
-        substring,
-    );
-    assert(std::ecdsa_secp256k1::verify_signature(oracle_pub_x, oracle_pub_y, signature, digest));
-
-    // the public key is the oracle's (address = last 20 bytes of keccak(pubkey))
-    let mut pk = [0 as u8; 64];
-    for i in 0..32 {
-        pk[i] = oracle_pub_x[i];
-        pk[32 + i] = oracle_pub_y[i];
+    assert(x_source * (1 - x_source) == 0);
+    if x_source == 1 {
+        // no post: Primus attested X's own answer for the signed-in account
+        x_timestamp.assert_max_bit_size::<64>();
+        let att = xsession::verify(
+            x_id,
+            handle,
+            handle_len,
+            s_recipient,
+            s_req,
+            s_req_len,
+            s_cond,
+            s_cond_len,
+            x_timestamp as u64,
+            s_addition,
+            s_addition_len,
+            s_signature,
+            s_pub_x,
+            s_pub_y,
+        );
+        assert(att == ethos_attestor); // the factory's Primus attestor, also used for Ethos
+    } else {
+        assert(x_timestamp == 0);
+        bond_post(id_secret, domain_hi, domain_lo, type_hi, type_lo, tweet_id, handle, handle_len, x_id, signature, oracle_pub_x, oracle_pub_y, oracle_addr);
     }
-    let ph = keccak256(pk, 64);
-    let mut addr: Field = 0;
-    for i in 12..32 {
-        addr = addr * 256 + ph[i] as Field;
-    }
-    assert(addr == oracle_addr);
 
     // 3. commitment binds secret, account and creator
-    assert(commitment_of(secret, x_id, creator) == commitment);
+    assert(commitment_of(secret, x_id, creator, keccak256(handle, handle_len)) == commitment);
 
     // 4. account-age bound
     x_id_max.assert_max_bit_size::<128>();
@@ -235,6 +275,71 @@ fn main(
     );
 
     // 6. Ethos score, if claimed
+    ethos_check(ethos_on, min_score, ethos_attestor, ethos_timestamp, x_source, handle, handle_len, e_recipient, e_score, e_score_len, e_cond, e_cond_len, e_addition, e_addition_len, e_signature, e_pub_x, e_pub_y);
+}
+
+fn bond_post(
+    id_secret: [u8; 32],
+    domain_hi: Field,
+    domain_lo: Field,
+    type_hi: Field,
+    type_lo: Field,
+    tweet_id: u128,
+    handle: [u8; HANDLE_MAX],
+    handle_len: u32,
+    x_id: u128,
+    signature: [u8; 64],
+    oracle_pub_x: [u8; 32],
+    oracle_pub_y: [u8; 32],
+    oracle_addr: Field,
+) {
+    // 1-2. the oracle signed the attestation for this identity's 8-word code
+    let (substring, sub_len) = bond_code(id_secret);
+    let digest = eip712_digest(
+        halves_to_32(domain_hi, domain_lo),
+        halves_to_32(type_hi, type_lo),
+        tweet_id,
+        handle,
+        handle_len,
+        x_id,
+        substring,
+        sub_len,
+    );
+    assert(std::ecdsa_secp256k1::verify_signature(oracle_pub_x, oracle_pub_y, signature, digest));
+
+    // the public key is the oracle's (address = last 20 bytes of keccak(pubkey))
+    let mut pk = [0 as u8; 64];
+    for i in 0..32 {
+        pk[i] = oracle_pub_x[i];
+        pk[32 + i] = oracle_pub_y[i];
+    }
+    let ph = keccak256(pk, 64);
+    let mut addr: Field = 0;
+    for i in 12..32 {
+        addr = addr * 256 + ph[i] as Field;
+    }
+    assert(addr == oracle_addr);
+}
+
+fn ethos_check(
+    ethos_on: Field,
+    min_score: Field,
+    ethos_attestor: Field,
+    ethos_timestamp: Field,
+    x_source: Field,
+    handle: [u8; HANDLE_MAX],
+    handle_len: u32,
+    e_recipient: [u8; 20],
+    e_score: [u8; 4],
+    e_score_len: u32,
+    e_cond: [u8; 160],
+    e_cond_len: u32,
+    e_addition: [u8; 512],
+    e_addition_len: u32,
+    e_signature: [u8; 64],
+    e_pub_x: [u8; 32],
+    e_pub_y: [u8; 32],
+) {
     assert(ethos_on * (1 - ethos_on) == 0);
     if ethos_on == 1 {
         let (score, score_hash) = ethos::score_of(e_score, e_score_len);
@@ -256,7 +361,10 @@ fn main(
         assert(ethos::address_of(e_pub_x, e_pub_y) == ethos_attestor);
     } else {
         assert(min_score == 0);
-        assert(ethos_attestor == 0);
         assert(ethos_timestamp == 0);
+        // the Primus attestor input is also the no-post X proof's attestor
+        if x_source == 0 {
+            assert(ethos_attestor == 0);
+        }
     }
 }

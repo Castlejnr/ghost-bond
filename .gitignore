@@ -12,3 +12,7 @@ devbond/verifier/cache/
 devbond/verifier/node_modules/
 devbond/primus/node_modules
 devbond/primus/ethos-attestation.json
+devbond/primus/x-session.json
+**/bond-identity.json
+**/bond-secret.json
+**/x-session.json

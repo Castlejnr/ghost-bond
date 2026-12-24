@@ -57,6 +57,13 @@ jobs:
           printf '0x%s' "$(xxd -p target/proof/proof | tr -d '\n')" > ../../../contracts/test/devbond/vectors/generated/proof.hex
           printf '0x%s' "$(xxd -p target/proof/public_inputs | tr -d '\n')" > ../../../contracts/test/devbond/vectors/generated/public_inputs.hex
           echo "proof bytes: $(stat -c %s target/proof/proof)" | tee -a "$GITHUB_STEP_SUMMARY"
+          # the no-post path (Primus X session, stand-in attestor) against the same verification key
+          nargo execute sealed_bond_xs -p Prover_xsession
+          bb prove -b target/sealed_bond.json -w target/sealed_bond_xs.gz -o target/proof_xs -t evm
+          bb verify -p target/proof_xs/proof -k target/proof/vk -i target/proof_xs/public_inputs -t evm
+          printf '0x%s' "$(xxd -p target/proof_xs/proof | tr -d '\n')" > ../../../contracts/test/devbond/vectors/generated/proof_xsession.hex
+          printf '0x%s' "$(xxd -p target/proof_xs/public_inputs | tr -d '\n')" > ../../../contracts/test/devbond/vectors/generated/public_inputs_xsession.hex
+          echo "no-post proof verified" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: foundry-rs/foundry-toolchain@v1
       - name: Libraries
         run: devbond/scripts/fetch-libs.sh

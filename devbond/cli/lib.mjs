@@ -5,8 +5,9 @@ import {
   getAddress, isHex,
 } from "viem";
 import { randomBytes, createHash } from "node:crypto";
+import { english } from "viem/accounts";
 
-export const PREFIX = "flapbond:";
+export const CODE_WORDS = 8;
 export const HANDLE_MAX = 15;
 
 export const XGENERAL_TYPES = {
@@ -25,15 +26,18 @@ export function newSecret() {
   return bytesToHex(randomBytes(32));
 }
 
-/** "flapbond:" + first 20 bytes of keccak256(secret), lowercase hex. This goes in the tweet. */
-export function bondSubstring(secret) {
-  const n = keccak256(secret);
-  return PREFIX + n.slice(2, 42);
+/** The bond code: 8 BIP-39 words from keccak256(idSecret) (bits 11i..11i+11 of the first 88). Posted once,
+ *  from the X account, and reusable for every launch. No label, nothing to search for. */
+export function bondCode(idSecret) {
+  const n = BigInt(keccak256(idSecret).slice(0, 2 + 22)); // first 11 bytes
+  const words = [];
+  for (let i = 0; i < CODE_WORDS; i++) words.push(english[Number((n >> BigInt(88 - 11 * (i + 1))) & 2047n)]);
+  return words.join(" ");
 }
 
-/** uint256(keccak256(secret ++ uint128 xId ++ address creator)) >> 8 */
-export function commitmentOf(secret, xId, creator) {
-  const h = keccak256(encodePacked(["bytes32", "uint128", "address"], [secret, BigInt(xId), getAddress(creator)]));
+/** uint256(keccak256(secret ++ uint128 xId ++ address creator ++ keccak256(handle))) >> 8 */
+export function commitmentOf(secret, xId, creator, handle) {
+  const h = keccak256(encodePacked(["bytes32", "uint128", "address", "bytes32"], [secret, BigInt(xId), getAddress(creator), keccak256(toHex(handle))]));
   return BigInt(h) >> 8n;
 }
 
@@ -106,6 +110,55 @@ export async function ethosInputs(file, handle, minScore) {
   };
 }
 
+// ── No-post X proof through Primus (must match circuits/sealed_bond/src/xsession.nr) ─────────────────────
+export const XSESSION_URL = "https://api.x.com/1.1/account/verify_credentials.json";
+const S = { REQ_MAX: 1600, COND_MAX: 200, ADD_MAX: 512 };
+
+/** Checks a Primus attestation of X's verify_credentials for the signed-in session and builds circuit inputs.
+ *  Returns the account it proves ({ xId, xHandle }) and the private witness. */
+export async function xSessionInputs(file) {
+  const pub = file.public_data[0];
+  const att = pub.attestation;
+  const reqs = Array.isArray(att.request) ? att.request : [att.request];
+  if (reqs.length !== 1) throw new Error("expected one request");
+  const r = reqs[0];
+  if (r.url !== XSESSION_URL) throw new Error(`attestation is for ${r.url}, not ${XSESSION_URL}`);
+  const reqBytes = utf8(r.url + headerString(r.header) + r.method + (r.body ?? ""));
+  if (reqBytes[utf8(XSESSION_URL).length] !== 123) throw new Error("request headers must serialize as JSON right after the URL");
+  if (reqBytes.length > S.REQ_MAX) throw new Error("request headers too long for the circuit");
+  const idStr = String(file.private_data.find((d) => d.id === "id_str")?.content ?? "");
+  const xHandle = String(file.private_data.find((d) => d.id === "screen_name")?.content ?? "").toLowerCase();
+  if (!/^[1-9][0-9]{0,38}$/.test(idStr) || !/^[a-z0-9_]{1,15}$/.test(xHandle)) throw new Error("bad id_str / screen_name");
+  const sh = (x) => createHash("sha256").update(x).digest("hex");
+  if (att.data !== JSON.stringify({ id_str: sh(idStr), screen_name: sh(xHandle) })) throw new Error(`attested data ${att.data} is not the hashed id and handle`);
+  const cond = utf8(att.attConditions), add = utf8(att.additionParams ?? "");
+  if (cond.length > S.COND_MAX || add.length > S.ADD_MAX) throw new Error("attConditions/additionParams too long for the circuit");
+  const digest = keccak256(bytesToHex(primusPacked(att)));
+  const sigHex = pub.signature ?? pub.signatures?.[0];
+  const pk = hexToBytes(await recoverPublicKey({ hash: digest, signature: sigHex })).slice(1);
+  const sig = hexToBytes(sigHex);
+  let sBig = BigInt(bytesToHex(sig.slice(32, 64)));
+  if (sBig > SECP_N / 2n) sBig = SECP_N - sBig;
+  const pad = (u8, n) => { const o = new Array(n).fill(0); u8.forEach((b, i) => (o[i] = b)); return o; };
+  return {
+    xId: BigInt(idStr), xHandle,
+    attestor: BigInt(keccak256(bytesToHex(pk))) & ((1n << 160n) - 1n),
+    timestamp: BigInt(att.timestamp),
+    fields: {
+      s_recipient: [...hexToBytes(att.recipient)],
+      s_req: pad(reqBytes, S.REQ_MAX), s_req_len: reqBytes.length,
+      s_cond: pad(cond, S.COND_MAX), s_cond_len: cond.length,
+      s_addition: pad(add, S.ADD_MAX), s_addition_len: add.length,
+      s_signature: [...sig.slice(0, 32), ...hexToBytes(toHex(sBig, { size: 32 }))],
+      s_pub_x: [...pk.slice(0, 32)], s_pub_y: [...pk.slice(32, 64)],
+    },
+  };
+}
+const XSESSION_EMPTY = {
+  s_recipient: new Array(20).fill(0), s_req: new Array(1600).fill(0), s_req_len: 0, s_cond: new Array(200).fill(0), s_cond_len: 0,
+  s_addition: new Array(512).fill(0), s_addition_len: 0, s_signature: new Array(64).fill(0), s_pub_x: new Array(32).fill(0), s_pub_y: new Array(32).fill(0),
+};
+
 const ETHOS_EMPTY = {
   e_recipient: new Array(20).fill(0), e_score: new Array(4).fill(0), e_score_len: 0,
   e_cond: new Array(160).fill(0), e_cond_len: 0, e_addition: new Array(512).fill(0), e_addition_len: 0,
@@ -167,32 +220,35 @@ export function splitHalves(hex32) {
 const SECP_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 
 /** Prover.toml for the circuit. */
-export async function proverInputs({ secret, idSecret, attestation, signature, creator, domainSep, typeHash = XGENERAL_TYPEHASH, xIdMax, ethos = null, minScore = 0, burned = BURN_EMPTY_WITNESS }) {
-  const a = attestation;
-  if (a.substring !== bondSubstring(secret)) throw new Error("attested substring does not match this secret");
+export async function proverInputs({ secret, idSecret, attestation, signature, creator, domainSep, typeHash = XGENERAL_TYPEHASH, xIdMax, ethos = null, minScore = 0, burned = BURN_EMPTY_WITNESS, xSession = null, oracle = null }) {
+  const xs = xSession ? await xSessionInputs(xSession) : null;
+  const a = xs ? { tweetId: 0n, xHandle: xs.xHandle, xId: xs.xId, substring: "" } : attestation;
+  if (!xs && a.substring !== bondCode(idSecret)) throw new Error("attested code is not this bond identity's 8 words");
   if (a.xHandle !== a.xHandle.toLowerCase()) throw new Error("handle must be lowercase");
   const hb = new TextEncoder().encode(a.xHandle);
   if (hb.length < 1 || hb.length > HANDLE_MAX) throw new Error("handle length");
   if (BigInt(a.xId) >= BigInt(xIdMax)) throw new Error("account is newer than the age bound");
-  const digest = attestationDigest(domainSep, a, typeHash);
-  const pub = await recoverPublicKey({ hash: digest, signature });
-  const pk = hexToBytes(pub).slice(1); // drop 0x04
-  const sig = hexToBytes(signature);
+  const digest = xs ? null : attestationDigest(domainSep, a, typeHash);
+  const pk = xs ? new Uint8Array(64) : hexToBytes(await recoverPublicKey({ hash: digest, signature })).slice(1); // drop 0x04
+  const sig = xs ? new Uint8Array(64) : hexToBytes(signature);
   let r = sig.slice(0, 32);
   let sBig = BigInt(bytesToHex(sig.slice(32, 64)));
   if (sBig > SECP_N / 2n) sBig = SECP_N - sBig; // circuit wants low-s; same signature validity
   const s = hexToBytes(toHex(sBig, { size: 32 }));
-  const oracleAddr = BigInt(keccak256(bytesToHex(pk))) & ((1n << 160n) - 1n);
+  // no-post mode: the circuit ignores the oracle, but the Launcher still feeds the X Verifier's oracle key in
+  if (xs && !oracle) throw new Error("no-post mode needs the X Verifier's current oracle address");
+  const oracleAddr = xs ? BigInt(oracle) : BigInt(keccak256(bytesToHex(pk))) & ((1n << 160n) - 1n);
   const handle = new Array(HANDLE_MAX).fill(0);
   hb.forEach((b, i) => (handle[i] = b));
   const [dHi, dLo] = splitHalves(domainSep);
   const [tHi, tLo] = splitHalves(typeHash);
-  const commitment = commitmentOf(secret, a.xId, creator);
   if (!idSecret) throw new Error("idSecret missing");
+  const commitment = commitmentOf(secret, a.xId, creator, a.xHandle);
   const repId = repIdOf(idSecret, a.xId);
   const arr = (u8) => "[" + Array.from(u8).map((x) => `"${x}"`).join(", ") + "]";
   const e = ethos ? await ethosInputs(ethos, a.xHandle, minScore) : null;
-  const ef = e ? e.fields : ETHOS_EMPTY;
+  if (e && xs && e.attestor !== xs.attestor) throw new Error("Ethos and X-session attestations must come from the same Primus attestor");
+  const ef = { ...(e ? e.fields : ETHOS_EMPTY), ...(xs ? xs.fields : XSESSION_EMPTY) };
   const eLines = Object.entries(ef).map(([k, v]) => (Array.isArray(v) ? `${k} = ${arr(v)}` : `${k} = "${v}"`));
   const toml = [
     `secret = ${arr(hexToBytes(secret))}`,
@@ -221,12 +277,15 @@ export async function proverInputs({ secret, idSecret, attestation, signature, c
     `rep_id = "${repId}"`,
     `ethos_on = "${e ? 1 : 0}"`,
     `min_score = "${e ? BigInt(minScore) : 0n}"`,
-    `ethos_attestor = "${e ? e.attestor : 0n}"`,
+    `ethos_attestor = "${e ? e.attestor : xs ? xs.attestor : 0n}"`,
     `ethos_timestamp = "${e ? e.timestamp : 0n}"`,
     `burned_root = "${BigInt(burned.root)}"`,
+    `x_source = "${xs ? 1 : 0}"`,
+    `x_timestamp = "${xs ? xs.timestamp : 0n}"`,
   ].join("\n") + "\n";
   const ethosOut = e ? { minScore: Number(minScore), attestor: getAddress(toHex(e.attestor, { size: 20 })), timestamp: e.timestamp.toString() } : null;
-  return { toml, commitment, repId, ethos: ethosOut, burnedRoot: toHex(BigInt(burned.root), { size: 32 }), oracleAddr: getAddress(toHex(oracleAddr, { size: 20 })), digest };
+  const xOut = xs ? { attestor: getAddress(toHex(xs.attestor, { size: 20 })), timestamp: xs.timestamp.toString(), xId: xs.xId, xHandle: xs.xHandle } : null;
+  return { toml, commitment, repId, ethos: ethosOut, xSession: xOut, burnedRoot: toHex(BigInt(burned.root), { size: 32 }), oracleAddr: getAddress(toHex(oracleAddr, { size: 20 })), digest };
 }
 
 /** Approximate account-creation time for an X numeric user ID (snowflake IDs, used since 2013-2016). */

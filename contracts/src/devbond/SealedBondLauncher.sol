@@ -4,7 +4,6 @@ pragma solidity ^0.8.13;
 import {IPortalTypes, IPortal} from "src/flap/IPortal.sol";
 import {Initializable} from "@openzeppelin-contracts-upgradeable/proxy/utils/Initializable.sol";
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
-import {LibString} from "solady/utils/LibString.sol";
 import {LauncherBase} from "src/flap/LauncherBase.sol";
 import {Distribution, DistributionTarget} from "src/flap/Distribution.sol";
 import {IStrategy} from "src/flap/IStrategy.sol";
@@ -32,7 +31,8 @@ string constant BOND_SUMMARY_EN =
 /// @param slashBps     Share of the dev's tokens handed to backers on an early exit (0 .. 5000).
 /// @param noteSize     Ghost Dividends vault: tokens per note (18 decimals).
 /// @param epochLength  Ghost Dividends vault: epoch length in seconds.
-/// @param commitment   keccak256(secret ++ uint128 xId ++ address creator) >> 8, the sealed X account.
+/// @param commitment   keccak256(secret ++ uint128 xId ++ address creator ++ keccak256(handle)) >> 8, the sealed
+///                     X account (`secret` is fresh per launch, so two launches don't share a commitment).
 /// @param xIdMax       Account-age bound: the bonded account's numeric ID is below it.
 /// @param repId        keccak256(idSecret ++ uint128 xId) >> 8: the sealed account's track-record ID. The
 ///                     dev reuses idSecret across launches, so kept and broken bonds add up under one
@@ -40,6 +40,11 @@ string constant BOND_SUMMARY_EN =
 /// @param ethosMinScore Optional (0 = none): the proof also shows that a Primus zkTLS attestor signed Ethos's
 ///                     score for the bonded X account and that it is at least this. The score stays private.
 /// @param ethosTimestamp Time (ms) of that Primus attestation; must be under 30 days old at creation.
+/// @param voucherRewardBps Share of the dev's bonded tokens paid to vouchers, pro rata, when the bond is kept
+///                     (0 .. 3000). Nothing is paid if nobody vouched.
+/// @param xSource      How the X account was proved: 0 = Flap X Verifier attestation of the dev's 8-word code
+///                     post; 1 = no post: a Primus zkTLS attestation of X's own API for the signed-in session.
+/// @param xTimestamp   xSource 1 only: time (ms) of that Primus attestation, under 30 days old at creation.
 /// @param burnedRoot   Root of the burned list (SealedBondBurnList) the proof shows the account is not on.
 ///                     Must be one of the list's last 64 roots.
 /// @param proof        UltraHonk proof from circuits/sealed_bond, made by the dev with cli/bond.mjs.
@@ -61,6 +66,9 @@ struct BondConfig {
     uint256 repId;
     uint16 ethosMinScore;
     uint64 ethosTimestamp;
+    uint16 voucherRewardBps;
+    uint8 xSource;
+    uint64 xTimestamp;
     uint256 burnedRoot;
     bytes proof;
 }
@@ -103,8 +111,9 @@ interface ISealedBondReputation {
 ///   4a. KEPT     After the unlock date anyone (or Flap's Trigger) calls `settle`: the dev gets the bond
 ///                tokens and stake back. The X account is never revealed.
 ///   4b. BROKEN   Before the unlock date the dev's tokens can only leave through `earlyExit`, which must
-///                carry the raw X Verifier attestation and the bond secret. The contract checks both and
-///                writes the X handle on-chain. `slashBps` of the tokens go to backers, the BNB stake to
+///                open the commitment (secret, account ID, handle). The contract checks it and writes the X
+///                account on-chain. The bond proof already tied the commitment to Flap's X Verifier
+///                attestation, so no post or attestation is needed again. `slashBps` of the tokens go to backers, the BNB stake to
 ///                the Ghost Dividends vault (holders), and the dev takes the rest.
 ///
 ///   There is no key holder and no committee: breaking the rule and revealing are the same transaction.
@@ -113,8 +122,9 @@ interface ISealedBondReputation {
 ///   Track record: the proof also fixes `repId`, a pseudonymous ID for the sealed account. The factory keeps
 ///   a record per repId (launches, bonds kept, bonds broken, BNB-days kept, vouched BNB returned or lost), so a
 ///   dev who keeps bonds builds a visible history while staying sealed.
-///   Vouches: anyone but the dev can lock BNB behind a launch until it ends. Kept: vouchers take it back.
-///   Broken: it goes with the dev's stake to the vault (holders). Vouchers carry the dev's risk with them.
+///   Vouches: anyone but the dev can lock BNB behind a launch while the raise is open, until it ends. Kept:
+///   vouchers take it back plus `voucherRewardBps` of the dev's tokens, pro rata. Broken: it goes with the
+///   dev's stake to the vault (holders). Vouchers share the dev's risk and reward.
 contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerReceiverLite {
     using SafeTransferLib for address;
 
@@ -129,7 +139,6 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     uint256 public constant TOTAL_SUPPLY = 1_000_000 ether;
     uint256 public constant POOL_TOKEN = TOTAL_SUPPLY / 2;
     uint256 public constant DISTRIBUTED_TOKEN = TOTAL_SUPPLY - POOL_TOKEN;
-    string public constant BOND_PREFIX = "flapbond:";
     /// @dev X's Snowflake epoch (ms). Snowflake IDs: id >> 22 = ms since this epoch.
     uint256 internal constant X_EPOCH_MS = 1288834974657;
     /// @dev Bonded accounts must be at least this old when the bond is posted.
@@ -160,6 +169,11 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     uint256 public repId;
     /// @notice Ethos score the dev proved, as a floor (0 = no Ethos claim).
     uint16 public ethosMinScore;
+    uint16 public voucherRewardBps;
+    /// @notice 0 = bonded through a code post and Flap's X Verifier, 1 = no post (Primus X session).
+    uint8 public xSource;
+    /// @notice Dev tokens set aside for vouchers when the bond was kept.
+    uint256 public voucherRewardPool;
     uint256 public stake;
     uint256 internal triggerFeeReserved;
     uint256 public triggerRequestId;
@@ -168,7 +182,6 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     // reveal (set only on an early exit)
     string public revealedHandle;
     uint128 public revealedXId;
-    uint128 public revealedTweetId;
 
     // raise
     uint256 public raised;
@@ -198,11 +211,11 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     event Launched(address indexed token, address indexed pool, address indexed vault, uint64 unlockAt);
     event Claimed(address indexed account, uint256 tokens, uint256 bnb);
     event Refunded(address indexed account, uint256 amount);
-    event BondKept(uint256 tokens, uint256 stake);
-    event BondBroken(string xHandle, uint128 xId, uint128 tweetId, uint256 tokensToDev, uint256 tokensSlashed, uint256 stakeForfeited);
+    event BondKept(uint256 tokens, uint256 stake, uint256 voucherReward);
+    event BondBroken(string xHandle, uint128 xId, uint256 tokensToDev, uint256 tokensSlashed, uint256 stakeForfeited);
     event TriggerScheduled(uint256 requestId, uint64 executeAfter);
     event Vouched(address indexed voucher, uint256 amount, uint256 total);
-    event VouchReturned(address indexed voucher, uint256 amount);
+    event VouchReturned(address indexed voucher, uint256 amount, uint256 rewardTokens);
 
     error InvalidConfig();
     error WrongPhase(Phase phase);
@@ -221,7 +234,6 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     error EthTransferFailed();
     error TooEarly();
     error TooLate();
-    error BadAttestation();
     error WrongSecret();
     error NotTrigger();
     error CreatorCannotVouch();
@@ -254,8 +266,11 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         meta = c.meta;
 
         if (!IBurnListLite(_cfg().burnList()).isKnownRoot(c.burnedRoot)) revert UnknownBurnedRoot();
-        _checkBond(c.commitment, c.xIdMax, c.repId, c.ethosMinScore, c.ethosTimestamp, c.burnedRoot, c.proof);
+        _checkBond(c, c.proof);
+        xSource = c.xSource;
         ethosMinScore = c.ethosMinScore;
+        if (c.voucherRewardBps > 3000) revert InvalidConfig();
+        voucherRewardBps = c.voucherRewardBps;
         commitment = c.commitment;
         xIdMax = c.xIdMax;
         repId = c.repId;
@@ -296,23 +311,19 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     /// @dev Public inputs, in circuit order: commitment, creator, domain_hi, domain_lo, type_hi, type_lo,
     ///      oracle_addr, x_id_max, rep_id, ethos_on, min_score, ethos_attestor, ethos_timestamp, burned_root. The oracle key is
     ///      read live from Flap's X Verifier; the Primus attestor is fixed in the factory.
-    function _checkBond(
-        uint256 commitment_,
-        uint256 xIdMax_,
-        uint256 repId_,
-        uint16 ethosMin,
-        uint64 ethosTs,
-        uint256 burnedRoot_,
-        bytes calldata proof
-    ) internal view {
+    function _checkBond(BondConfig calldata c, bytes calldata proof) internal view {
+        uint256 xIdMax_ = c.xIdMax;
+        uint16 ethosMin = c.ethosMinScore;
+        uint64 ethosTs = c.ethosTimestamp;
         if (xIdMax_ > maxXIdForMinAge()) revert AccountTooNew();
+        if (c.xSource > 1 || (c.xSource == 0 && c.xTimestamp != 0)) revert InvalidConfig();
         ISealedBondFactoryConfig cfg = _cfg();
         address oracle = IXGeneralVerifier(cfg.xVerifier()).oracleKey();
         if (oracle == address(0)) revert OracleMismatch();
-        bytes32[] memory pi = new bytes32[](14);
+        bytes32[] memory pi = new bytes32[](16);
         bytes32 d = cfg.attestDomain();
         bytes32 t = cfg.attestTypeHash();
-        pi[0] = bytes32(commitment_);
+        pi[0] = bytes32(c.commitment);
         pi[1] = bytes32(uint256(uint160(creator)));
         pi[2] = bytes32(uint256(d) >> 128);
         pi[3] = bytes32(uint256(d) & type(uint128).max);
@@ -320,21 +331,33 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         pi[5] = bytes32(uint256(t) & type(uint128).max);
         pi[6] = bytes32(uint256(uint160(oracle)));
         pi[7] = bytes32(xIdMax_);
-        pi[8] = bytes32(repId_);
-        if (ethosMin > 0) {
+        pi[8] = bytes32(c.repId);
+        if (ethosMin > 0 || c.xSource == 1) {
             address att = cfg.ethosAttestor();
             if (att == address(0)) revert EthosUnavailable();
-            uint256 nowMs = block.timestamp * 1000;
-            if (ethosTs > nowMs || nowMs - ethosTs > 30 days * 1000) revert EthosAttestationStale();
+            pi[11] = bytes32(uint256(uint160(att)));
+        }
+        if (ethosMin > 0) {
+            _fresh(ethosTs);
             pi[9] = bytes32(uint256(1));
             pi[10] = bytes32(uint256(ethosMin));
-            pi[11] = bytes32(uint256(uint160(att)));
             pi[12] = bytes32(uint256(ethosTs));
         } else if (ethosTs != 0) {
             revert InvalidConfig();
         }
-        pi[13] = bytes32(burnedRoot_);
+        pi[13] = bytes32(c.burnedRoot);
+        if (c.xSource == 1) {
+            _fresh(c.xTimestamp);
+            pi[14] = bytes32(uint256(1));
+            pi[15] = bytes32(uint256(c.xTimestamp));
+        }
         if (!IBondProofVerifier(cfg.bondVerifier()).verify(proof, pi)) revert BadBondProof();
+    }
+
+    /// @dev A Primus attestation (ms timestamp) must be under 30 days old.
+    function _fresh(uint64 tsMs) internal view {
+        uint256 nowMs = block.timestamp * 1000;
+        if (tsMs > nowMs || nowMs - tsMs > 30 days * 1000) revert EthosAttestationStale();
     }
 
     /// @notice Largest account-ID bound accepted now: accounts created at least MIN_ACCOUNT_AGE ago.
@@ -344,14 +367,12 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         return (cutoffMs - X_EPOCH_MS) << 22;
     }
 
-    /// @notice The substring the dev's tweet must contain for a given bond secret.
-    function bondSubstring(bytes32 secret) public pure returns (string memory) {
-        bytes32 n = keccak256(abi.encodePacked(secret));
-        return string.concat(BOND_PREFIX, LibString.toHexStringNoPrefix(uint256(n) >> 96, 20));
-    }
-
-    function commitmentOf(bytes32 secret, uint128 xId, address creator_) public pure returns (uint256) {
-        return uint256(keccak256(abi.encodePacked(secret, xId, creator_))) >> 8;
+    function commitmentOf(bytes32 secret, uint128 xId, address creator_, string memory xHandle)
+        public
+        pure
+        returns (uint256)
+    {
+        return uint256(keccak256(abi.encodePacked(secret, xId, creator_, keccak256(bytes(xHandle))))) >> 8;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -445,30 +466,37 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     // Vouches
     // ─────────────────────────────────────────────────────────────────────────
 
-    /// @notice Lock BNB behind this dev until the bond ends. Open while the raise is open and, after launch,
-    ///         until the unlock date. Kept or missed raise: take it back with `withdrawVouch`. Broken: it goes
-    ///         to the vault (holders) with the dev's stake.
+    /// @notice Lock BNB behind this dev until the bond ends. Open while the raise is open, so every voucher
+    ///         carries the whole lock. Kept: take it back with `withdrawVouch`, plus a share of the dev's tokens.
+    ///         Missed raise: take it back. Broken: it goes to the vault (holders) with the dev's stake.
     function vouch() external payable {
         if (msg.sender == creator) revert CreatorCannotVouch();
         if (msg.value == 0) revert ZeroContribution();
-        bool open = (phase == Phase.BONDED && block.timestamp < saleDeadline)
-            || (phase == Phase.LAUNCHED && block.timestamp < unlockAt);
-        if (!open) revert VouchClosed();
+        if (launching || phase != Phase.BONDED || block.timestamp >= saleDeadline) revert VouchClosed();
         if (vouches[msg.sender] == 0) voucherCount += 1;
         vouches[msg.sender] += msg.value;
         vouched += msg.value;
         emit Vouched(msg.sender, msg.value, vouched);
     }
 
-    /// @notice After a kept bond or a missed raise: take your vouch back.
+    /// @notice After a kept bond or a missed raise: take your vouch back (and, if kept, your token reward).
     function withdrawVouch() external {
         if (phase == Phase.BONDED && block.timestamp >= saleDeadline && raised < targetRaise) phase = Phase.FAILED;
         if (phase != Phase.KEPT && phase != Phase.FAILED) revert WrongPhase(phase);
         uint256 amount = vouches[msg.sender];
         if (amount == 0) revert NothingToWithdraw();
+        uint256 reward = phase == Phase.KEPT ? voucherRewardOf(msg.sender) : 0;
         vouches[msg.sender] = 0;
+        if (reward > 0) token.safeTransfer(msg.sender, reward);
         _sendBnb(msg.sender, amount);
-        emit VouchReturned(msg.sender, amount);
+        emit VouchReturned(msg.sender, amount, reward);
+    }
+
+    /// @notice Tokens a voucher receives if the bond is (or was) kept.
+    function voucherRewardOf(address account) public view returns (uint256) {
+        if (vouched == 0) return 0;
+        uint256 pool = phase == Phase.KEPT ? voucherRewardPool : (bondTokens * voucherRewardBps) / 10_000;
+        return (vouches[account] * pool) / vouched;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -501,13 +529,15 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         if (phase != Phase.LAUNCHED) revert WrongPhase(phase);
         if (block.timestamp < unlockAt) revert TooEarly();
         phase = Phase.KEPT;
-        uint256 t = bondTokens;
+        uint256 reward = vouched > 0 ? (bondTokens * voucherRewardBps) / 10_000 : 0;
+        voucherRewardPool = reward;
+        uint256 t = bondTokens - reward;
         uint256 s = stake;
         stake = 0;
         ISealedBondReputation(factory).recordKept(repId, s, lockDuration, vouched);
         token.safeTransfer(creator, t);
         if (s > 0) _sendBnb(creator, s);
-        emit BondKept(t, s);
+        emit BondKept(t, s, reward);
     }
 
     /// @notice Flap Trigger callback, scheduled at launch for `unlockAt`.
@@ -521,43 +551,22 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     // ─────────────────────────────────────────────────────────────────────────
 
     /// @notice Take the dev's tokens before the unlock date. Publishes the bonded X account.
-    /// @dev Flat arguments (no struct, no bytes) so a Flap Mini App can call it. The attested substring is
-    ///      not passed: it must be `bondSubstring(secret)`, so it is rebuilt here.
-    /// @param tweetId  Tweet ID from the X Verifier attestation.
-    /// @param xHandle  Lowercase X handle from the attestation.
-    /// @param xId      X numeric user ID from the attestation.
-    /// @param v        Oracle signature, v.
-    /// @param r        Oracle signature, r.
-    /// @param s        Oracle signature, s.
-    /// @param secret   The bond secret (its hash is in the tweet; it opens `commitment`).
+    /// @dev The bond proof showed at creation that `commitment` hides the account Flap's X Verifier attested,
+    ///      so opening the commitment is enough: no post or attestation is needed now.
+    /// @param xHandle  Lowercase X handle the X Verifier attested.
+    /// @param xId      X numeric user ID the X Verifier attested.
+    /// @param secret   This launch's bond secret (it opens `commitment`).
     /// @param burnLowIndex The burned-list leaf just below `xId` (`SealedBondBurnList.findLow`): the account goes
     ///                 on the list so it cannot start a fresh track record.
-    function earlyExit(
-        uint128 tweetId,
-        string calldata xHandle,
-        uint128 xId,
-        uint8 v,
-        bytes32 r,
-        bytes32 s,
-        bytes32 secret,
-        uint32 burnLowIndex
-    ) external {
+    function earlyExit(string calldata xHandle, uint128 xId, bytes32 secret, uint32 burnLowIndex) external {
         if (msg.sender != creator) revert NotCreator();
         if (phase != Phase.LAUNCHED) revert WrongPhase(phase);
         if (block.timestamp >= unlockAt) revert TooLate();
-        if (commitmentOf(secret, xId, creator) != commitment) revert WrongSecret();
-        IXGeneralVerifier.XGeneralProof memory proof = IXGeneralVerifier.XGeneralProof({
-            tweetId: tweetId,
-            xHandle: xHandle,
-            xId: xId,
-            substring: bondSubstring(secret)
-        });
-        if (!IXGeneralVerifier(_cfg().xVerifier()).verify(proof, abi.encodePacked(r, s, v))) revert BadAttestation();
+        if (commitmentOf(secret, xId, creator, xHandle) != commitment) revert WrongSecret();
 
         phase = Phase.BROKEN;
         revealedHandle = xHandle;
         revealedXId = xId;
-        revealedTweetId = tweetId;
 
         uint256 slashed = (bondTokens * slashBps) / 10_000;
         uint256 toDev = bondTokens - slashed;
@@ -574,7 +583,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
             if (!ok) backerBnbPool += st;
         }
         token.safeTransfer(creator, toDev);
-        emit BondBroken(xHandle, xId, tweetId, toDev, slashed, st);
+        emit BondBroken(xHandle, xId, toDev, slashed, st);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -589,11 +598,11 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         return phase == Phase.BROKEN;
     }
 
-    /// @notice phase (bits 0-7) | saleDeadline (8-71) | unlockAt (72-135) | ethosMinScore (136-151), one read
-    ///         for the UI.
+    /// @notice phase (bits 0-7) | saleDeadline (8-71) | unlockAt (72-135) | ethosMinScore (136-151)
+    ///         | voucherRewardBps (152-167) | xSource (168-175), one read for the UI.
     function timeline() external view returns (uint256) {
         return uint256(phase) | (uint256(uint64(saleDeadline)) << 8) | (uint256(unlockAt) << 72)
-            | (uint256(ethosMinScore) << 136);
+            | (uint256(ethosMinScore) << 136) | (uint256(voucherRewardBps) << 152) | (uint256(xSource) << 168);
     }
 
     /// @notice The sealed account's track record, packed (see SealedBondLauncherFactory.reputationPacked).

@@ -43,6 +43,7 @@ contract SealedBondLauncherTest is Test {
     address ethosAttestor;
     uint16 ethosMin;
     uint64 ethosTs;
+    uint64 xsTs;
     IXGeneralVerifier.XGeneralProof att;
     bytes sig;
 
@@ -59,6 +60,7 @@ contract SealedBondLauncherTest is Test {
         ethosMin = uint16(j.readUint(".ethosMinScore"));
         ethosTs = uint64(vm.parseUint(j.readString(".ethosTimestamp")));
         burnedRootVec = uint256(j.readBytes32(".burnedRoot"));
+        xsTs = uint64(vm.parseUint(j.readString(".xSessionTimestamp")));
         hasher = new Poseidon2Hasher();
         att = IXGeneralVerifier.XGeneralProof({
             tweetId: uint128(vm.parseUint(j.readString(".attestation.tweetId"))),
@@ -114,6 +116,7 @@ contract SealedBondLauncherTest is Test {
         c.noteSize = 1000 ether;
         c.epochLength = 1 days;
         c.commitment = 0; // filled by _cfgBond
+        c.voucherRewardBps = 1000; // 10% of the dev's bond to vouchers if kept
         c.proof = "ok";
     }
 
@@ -134,7 +137,7 @@ contract SealedBondLauncherTest is Test {
     }
 
     function _expect(uint256 c, uint256 max) internal {
-        bytes32[] memory pi = new bytes32[](14);
+        bytes32[] memory pi = new bytes32[](16);
         bytes32 d = MockXVerifier(XVERIFIER).domainSeparator();
         pi[0] = bytes32(c);
         pi[1] = bytes32(uint256(uint160(creator)));
@@ -150,7 +153,7 @@ contract SealedBondLauncherTest is Test {
     }
 
     function _expectEthos(uint16 minScore, uint64 ts) internal {
-        bytes32[] memory pi = new bytes32[](14);
+        bytes32[] memory pi = new bytes32[](16);
         bytes32 d = MockXVerifier(XVERIFIER).domainSeparator();
         pi[0] = bytes32(commitment);
         pi[1] = bytes32(uint256(uint160(creator)));
@@ -184,10 +187,9 @@ contract SealedBondLauncherTest is Test {
     }
 
     function _exit(SealedBondLauncher l, string memory handle, bytes32 sec) internal {
-        (bytes32 r, bytes32 s_, uint8 v) = _split(sig);
         // every exit here runs against an empty burned list, so the low leaf is the sentinel at index 0
         // (no external call here: tests put vm.expectRevert right before _exit)
-        l.earlyExit(att.tweetId, handle, att.xId, v, r, s_, sec, 0);
+        l.earlyExit(handle, att.xId, sec, 0);
     }
 
     function _split(bytes memory sg) internal pure returns (bytes32 r, bytes32 s_, uint8 v) {
@@ -273,10 +275,11 @@ contract SealedBondLauncherTest is Test {
 
     // ── bond ────────────────────────────────────────────────────────────────
 
-    function test_bondSubstring_matchesCli() public {
+    function test_commitment_matchesCli() public {
         SealedBondLauncher l = _newLauncher(factory, keccak256("s1"), 0);
-        assertEq(l.bondSubstring(secret), att.substring);
-        assertEq(l.commitmentOf(secret, att.xId, creator), commitment);
+        assertEq(l.commitmentOf(secret, att.xId, creator, att.xHandle), commitment);
+        // the bond code is 8 plain words, no label to search for
+        assertEq(att.substring, "bullet merge visa power pig bunker trim drill");
     }
 
     // ── launch ──────────────────────────────────────────────────────────────
@@ -398,7 +401,7 @@ contract SealedBondLauncherTest is Test {
         vm.expectRevert(SealedBondLauncher.WrongSecret.selector);
         _exit(l, att.xHandle, bytes32(uint256(secret) ^ 1));
 
-        vm.expectRevert(SealedBondLauncher.BadAttestation.selector);
+        vm.expectRevert(SealedBondLauncher.WrongSecret.selector);
         _exit(l, "someoneelse", secret);
         vm.stopPrank();
 
@@ -457,23 +460,26 @@ contract SealedBondLauncherTest is Test {
         assertEq(l.voucherCount(), 1);
         assertEq(l.bnbAtRisk(), 3 ether);
 
-        vm.startPrank(alice);
-        l.contribute{value: 2 ether}();
-        l.vouch{value: 0.5 ether}(); // still open after launch, until the unlock date
+        vm.startPrank(bob);
+        l.vouch{value: 0.5 ether}();
         vm.stopPrank();
         assertEq(l.voucherCount(), 2);
+        vm.startPrank(alice);
+        l.contribute{value: 2 ether}();
+        vm.expectRevert(SealedBondLauncher.VouchClosed.selector);
+        l.vouch{value: 0.5 ether}(); // closed once the raise fills: every voucher carries the whole lock
+        vm.stopPrank();
 
         vm.startPrank(carol);
         vm.expectRevert(abi.encodeWithSelector(SealedBondLauncher.WrongPhase.selector, SealedBondLauncher.Phase.LAUNCHED));
         l.withdrawVouch(); // locked while the bond runs
         vm.stopPrank();
 
+        // reward promised: 10% of the dev's 100k bonded tokens, split 2 : 0.5
+        assertEq(l.voucherRewardOf(carol), 8_000 ether);
         vm.warp(l.unlockAt());
-        vm.startPrank(carol);
-        vm.expectRevert(SealedBondLauncher.VouchClosed.selector);
-        l.vouch{value: 1 ether}();
-        vm.stopPrank();
         l.settle();
+        assertEq(IERC20Lite(l.token()).balanceOf(creator), 90_000 ether, "dev keeps 90%");
         uint256 c0 = carol.balance;
         vm.startPrank(carol);
         l.withdrawVouch();
@@ -481,15 +487,23 @@ contract SealedBondLauncherTest is Test {
         l.withdrawVouch();
         vm.stopPrank();
         assertEq(carol.balance - c0, 2 ether);
+        assertEq(IERC20Lite(l.token()).balanceOf(carol), 8_000 ether, "voucher reward");
+        vm.startPrank(bob);
+        l.withdrawVouch();
+        vm.stopPrank();
+        assertEq(IERC20Lite(l.token()).balanceOf(bob), 2_000 ether);
         assertEq(l.bnbAtRisk(), 0);
     }
 
     function test_vouch_lostToHoldersWhenBroken() public {
-        SealedBondLauncher l = _launched(1 ether);
+        SealedBondLauncher l = _bonded(1 ether);
         address carol = address(0xCA201);
         vm.deal(carol, 5 ether);
         vm.startPrank(carol);
         l.vouch{value: 2 ether}();
+        vm.stopPrank();
+        vm.startPrank(alice);
+        l.contribute{value: 2 ether}();
         vm.stopPrank();
         address vault = l.vault();
         vm.startPrank(creator);
@@ -500,6 +514,7 @@ contract SealedBondLauncherTest is Test {
         vm.expectRevert(abi.encodeWithSelector(SealedBondLauncher.WrongPhase.selector, SealedBondLauncher.Phase.BROKEN));
         l.withdrawVouch();
         vm.stopPrank();
+        assertEq(IERC20Lite(l.token()).balanceOf(carol), 0, "no reward on a broken bond");
         SealedBondLauncherFactory.Reputation memory r = factory.reputationOf(repId);
         assertEq(r.broken, 1);
         assertEq(r.vouchedLost, 2 ether);
@@ -533,6 +548,7 @@ contract SealedBondLauncherTest is Test {
             l.vouch{value: vouchAmt}();
             vm.stopPrank();
         }
+        // keep the clock moving forward between rounds
         vm.deal(alice, 10 ether);
         vm.startPrank(alice);
         l.contribute{value: 2 ether}();
@@ -705,6 +721,49 @@ contract SealedBondLauncherTest is Test {
         assertEq(n0, 2);
         vm.expectRevert(SealedBondBurnList.AlreadyBound.selector);
         burnList.bind(address(this));
+    }
+
+    // ── no-post X proof (Primus X session) ──────────────────────────────────
+
+    function test_noPost_xSessionProof() public {
+        BondConfig memory c = _cfgBond(keccak256("np1"));
+        c.xSource = 1;
+        c.xTimestamp = xsTs;
+        bytes32[] memory pi = new bytes32[](16);
+        bytes32 d = MockXVerifier(XVERIFIER).domainSeparator();
+        pi[0] = bytes32(commitment);
+        pi[1] = bytes32(uint256(uint160(creator)));
+        pi[2] = bytes32(uint256(d) >> 128);
+        pi[3] = bytes32(uint256(d) & type(uint128).max);
+        pi[4] = bytes32(uint256(TYPEHASH) >> 128);
+        pi[5] = bytes32(uint256(TYPEHASH) & type(uint128).max);
+        pi[6] = bytes32(uint256(uint160(MockXVerifier(XVERIFIER).oracleKey())));
+        pi[7] = bytes32(xIdMax);
+        pi[8] = bytes32(repId);
+        pi[11] = bytes32(uint256(uint160(ethosAttestor)));
+        pi[13] = bytes32(burnList.root());
+        pi[14] = bytes32(uint256(1));
+        pi[15] = bytes32(uint256(xsTs));
+        zk.setExpected(pi);
+        uint256 fee = factory.quoteCreationFee();
+        vm.startPrank(creator);
+        SealedBondLauncher l = SealedBondLauncher(payable(portal.newLauncher{value: fee}(address(factory), abi.encode(c))));
+        assertEq(l.xSource(), 1);
+        assertEq((l.timeline() >> 168) & 0xff, 1);
+        // a timestamp on a post-based bond, or an unknown source, is refused
+        c.salt = keccak256("np2");
+        c.xSource = 0;
+        vm.expectRevert(SealedBondLauncher.InvalidConfig.selector);
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        c.xSource = 2;
+        vm.expectRevert(SealedBondLauncher.InvalidConfig.selector);
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        // a stale session proof is refused
+        c.xSource = 1;
+        vm.warp(uint256(xsTs) / 1000 + 31 days);
+        vm.expectRevert(SealedBondLauncher.EthosAttestationStale.selector);
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        vm.stopPrank();
     }
 
     function test_description_under4KB() public {

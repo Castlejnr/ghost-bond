@@ -82,6 +82,7 @@ const bondConfig: readonly AbiParameter[] = [{
     { name: "noteSize", type: "uint256" }, { name: "epochLength", type: "uint256" },
     { name: "commitment", type: "uint256" }, { name: "xIdMax", type: "uint256" }, { name: "repId", type: "uint256" },
     { name: "ethosMinScore", type: "uint16" }, { name: "ethosTimestamp", type: "uint64" },
+    { name: "voucherRewardBps", type: "uint16" }, { name: "xSource", type: "uint8" }, { name: "xTimestamp", type: "uint64" },
     { name: "burnedRoot", type: "uint256" }, { name: "proof", type: "bytes" },
   ],
 }];
@@ -253,7 +254,7 @@ function Datum({ label, children }: { label: string; children: ReactNode }) {
 }
 
 // ── bond-proof.json from devbond/cli ──────────────────────────────────────
-type Bond = { creator: string; commitment: string; xIdMax: string; repId: string; ethosMinScore: number; ethosTimestamp: string; burnedRoot: string; proof: string };
+type Bond = { creator: string; commitment: string; xIdMax: string; repId: string; ethosMinScore: number; ethosTimestamp: string; xSource: number; xTimestamp: string; burnedRoot: string; proof: string };
 
 function parseBond(text: string): Bond | null {
   try {
@@ -266,11 +267,13 @@ function parseBond(text: string): Bond | null {
     const ethosMinScore = typeof j.ethosMinScore === "number" && Number.isInteger(j.ethosMinScore) ? j.ethosMinScore : 0;
     const ethosTimestamp = typeof j.ethosTimestamp === "string" ? j.ethosTimestamp : "0";
     const burnedRoot = typeof j.burnedRoot === "string" ? j.burnedRoot : "";
-    if (!hashPattern.test(burnedRoot)) return null;
+    const xSource = j.xSource === 1 ? 1 : 0;
+    const xTimestamp = typeof j.xTimestamp === "string" ? j.xTimestamp : "0";
+    if (!hashPattern.test(burnedRoot) || !unsigned.test(xTimestamp) || (xSource === 0 && xTimestamp !== "0")) return null;
     if (ethosMinScore < 0 || ethosMinScore > 2800 || !unsigned.test(ethosTimestamp)) return null;
     if (!addressPattern.test(creator) || !hashPattern.test(commitment) || !unsigned.test(xIdMax) || !hashPattern.test(repId)) return null;
     if (!/^0x([a-f0-9]{2}){1000,40000}$/i.test(proof)) return null;
-    return { creator: creator.toLowerCase(), commitment, xIdMax, repId, ethosMinScore, ethosTimestamp, burnedRoot, proof };
+    return { creator: creator.toLowerCase(), commitment, xIdMax, repId, ethosMinScore, ethosTimestamp, xSource, xTimestamp, burnedRoot, proof };
   } catch {
     return null;
   }
@@ -278,7 +281,7 @@ function parseBond(text: string): Bond | null {
 
 const initialForm = {
   name: "", symbol: "", meta: "", target: "3", saleHours: "48", bondPct: "10", lockDays: "30", slashPct: "30",
-  stake: "0.1", noteSize: "1000", epochHours: "24", bond: "",
+  stake: "0.1", noteSize: "1000", epochHours: "24", rewardPct: "10", bond: "",
 };
 type Form = typeof initialForm;
 
@@ -287,15 +290,15 @@ function draftOf(form: Form) {
   const targetRaise = parseAmount(form.target), stake = parseAmount(form.stake), noteSize = parseAmount(form.noteSize);
   const saleHours = parseWhole(form.saleHours, 1, 720), bondPct = parseWhole(form.bondPct, 1, 20);
   const lockDays = parseWhole(form.lockDays, 1, 730), slashPct = parseWhole(form.slashPct, 0, 50);
-  const epochHours = parseWhole(form.epochHours, 1, 720);
+  const epochHours = parseWhole(form.epochHours, 1, 720), rewardPct = parseWhole(form.rewardPct, 0, 30);
   const bond = parseBond(form.bond);
   if (!name || name.length > 64 || !symbol || symbol.length > 16 || targetRaise === null || targetRaise < 10n ** 16n
     || stake === null || noteSize === null || noteSize === 0n || saleHours === null || bondPct === null
-    || lockDays === null || slashPct === null || epochHours === null || !bond) return null;
+    || lockDays === null || slashPct === null || epochHours === null || rewardPct === null || !bond) return null;
   return {
     name, symbol, meta: form.meta.trim(), targetRaise, stake, noteSize, bond,
     saleDuration: BigInt(saleHours * 3600), bondBps: bondPct * 100, lockDuration: BigInt(lockDays * 86400),
-    slashBps: slashPct * 100, epochLength: BigInt(epochHours * 3600),
+    slashBps: slashPct * 100, epochLength: BigInt(epochHours * 3600), voucherRewardBps: rewardPct * 100,
   };
 }
 
@@ -345,6 +348,7 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
         noteSize: draft.noteSize, epochLength: draft.epochLength, commitment: BigInt(draft.bond.commitment),
         xIdMax: BigInt(draft.bond.xIdMax), repId: BigInt(draft.bond.repId),
         ethosMinScore: draft.bond.ethosMinScore, ethosTimestamp: BigInt(draft.bond.ethosTimestamp),
+        voucherRewardBps: draft.voucherRewardBps, xSource: draft.bond.xSource, xTimestamp: BigInt(draft.bond.xTimestamp),
         burnedRoot: BigInt(draft.bond.burnedRoot), proof: draft.bond.proof,
       }]);
       if (!configuration) { setError(m.prepareError); return; }
@@ -425,6 +429,7 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
             <Field label={m.bondPct} hint={m.bondPctHint}><input value={f.bondPct} inputMode="numeric" style={input} onChange={e => update("bondPct", e.target.value)} /></Field>
             <Field label={m.lockDays}><input value={f.lockDays} inputMode="numeric" style={input} onChange={e => update("lockDays", e.target.value)} /></Field>
             <Field label={m.slashPct} hint={m.slashPctHint}><input value={f.slashPct} inputMode="numeric" style={input} onChange={e => update("slashPct", e.target.value)} /></Field>
+            <Field label={m.rewardPct} hint={m.rewardPctHint}><input value={f.rewardPct} inputMode="numeric" style={input} onChange={e => update("rewardPct", e.target.value)} /></Field>
             <Field label={m.stake} hint={m.stakeHint}><input value={f.stake} inputMode="decimal" style={input} onChange={e => update("stake", e.target.value)} /></Field>
           </div>
           <details style={{ borderBlockStart: `1px solid ${rule}`, paddingBlockStart: 12 }}>
@@ -489,6 +494,8 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
   const deadline = timeline === null ? null : (timeline >> 8n) & mask64;
   const unlockAt = timeline === null ? null : (timeline >> 72n) & mask64;
   const ethosMin = timeline === null ? null : Number((timeline >> 136n) & 0xffffn);
+  const rewardBps = timeline === null ? null : (timeline >> 152n) & 0xffffn;
+  const noPost = timeline !== null && ((timeline >> 168n) & 0xffn) === 1n;
   const now = BigInt(Math.floor(Date.now() / 1000));
   const raiseOpen = phase === 0n && deadline !== null && now < deadline;
   const raiseMissed = (phase === 0n && deadline !== null && now >= deadline) || phase === 4n;
@@ -504,7 +511,11 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
   const rep = unpackReputation(asUnits(s?.reputation));
   const stakeWei = asUnits(s?.stake), vouchedWei = asUnits(s?.vouched), myVouch = asUnits(s?.myVouch);
   const atRisk = (phase === 0n || phase === 1n) && stakeWei !== null && vouchedWei !== null ? stakeWei + vouchedWei : null;
-  const vouchOpen = raiseOpen || (phase === 1n && unlockAt !== null && now < unlockAt);
+  // vouching closes when the raise fills, so every voucher carries the whole lock
+  const vouchOpen = raiseOpen;
+  const bondTok = asUnits(s?.bondTokens);
+  const rewardPool = bondTok !== null && rewardBps !== null ? bondTok * rewardBps / 10000n : null;
+  const myReward = rewardPool !== null && myVouch !== null && vouchedWei !== null && vouchedWei > 0n ? rewardPool * myVouch / vouchedWei : null;
   const isCreator = !!s?.creator && host?.wallet?.account?.toLowerCase() === s.creator.toLowerCase();
   const vouchWei = parseAmount(vouchAmount);
 
@@ -593,6 +604,8 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
                 <Datum label={m.bondTokens}>{tokens(asUnits(s?.bondTokens), m.notYet)}</Datum>
                 <Datum label={m.provenAge}>{ageTier(asUnits(s?.xIdMax), m)}</Datum>
                 <Datum label={m.ethosFloor}>{ethosMin === null ? m.unknown : ethosMin > 0 ? `${m.atLeast} ${ethosMin}` : m.ethosNone}</Datum>
+                <Datum label={m.xProof}>{timeline === null ? m.unknown : noPost ? m.xProofSession : m.xProofPost}</Datum>
+                <Datum label={m.voucherReward}>{rewardBps === null ? m.unknown : `${Number(rewardBps) / 100}% · ${tokens(rewardPool, m.unknown)}`}</Datum>
                 <Datum label={m.stake}>{bnb(stakeWei, m.unknown)}</Datum>
                 {atRisk !== null && <Datum label={m.atRisk}>{bnb(atRisk, m.unknown)}</Datum>}
                 {phase !== null && phase >= 1n && <Datum label={m.unlockAt}>{dateOf(unlockAt, locale, m.unknown)}</Datum>}
@@ -645,6 +658,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
                   <dl style={{ ...columns, margin: 0 }}>
                     <Datum label={m.myContribution}>{bnb(contributed, m.unknown)}</Datum>
                     <Datum label={m.myVouch}>{bnb(myVouch, m.unknown)}</Datum>
+                    {myVouch !== null && myVouch > 0n && <Datum label={m.myReward}>{tokens(myReward, m.unknown)}</Datum>}
                     <Datum label={m.vouchedTotal}>{bnb(vouchedWei, m.unknown)}</Datum>
                     {phase !== null && phase >= 1n && phase <= 3n && <Datum label={m.myTokens}>{tokens(claimableNow, m.unknown)}</Datum>}
                   </dl>
@@ -695,7 +709,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
             <details style={{ borderBlockStart: `1px solid ${rule}`, paddingBlockStart: 12 }}>
               <summary style={{ fontWeight: 700, cursor: "pointer" }}>{m.howTitle}</summary>
               <ol style={{ margin: "10px 0 0", paddingInlineStart: 20, display: "grid", gap: 6, fontSize: 14 }}>
-                <li>{m.how1}</li><li>{m.how2}</li><li>{m.how3}</li><li>{m.how4}</li><li>{m.howTrack}</li><li>{m.howEthos}</li><li>{m.howBurned}</li><li>{m.howVouch}</li><li>{m.howLimit}</li>
+                <li>{m.how1}</li><li>{m.how2}</li><li>{m.how3}</li><li>{m.how4}</li><li>{m.howTrack}</li><li>{m.howEthos}</li><li>{m.howBurned}</li><li>{m.howVouch}</li><li>{m.howNoPost}</li><li>{m.howLimit}</li>
               </ol>
             </details>
             <details style={{ borderBlockStart: `1px solid ${rule}`, paddingBlockStart: 12 }}>
