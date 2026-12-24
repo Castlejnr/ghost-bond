@@ -38,6 +38,7 @@ contract DemoGhostVault is Script {
         if (_eq(step, "pay")) return _pay();
         if (_eq(step, "close")) return _close();
         if (_eq(step, "claim")) return _claim();
+        if (_eq(step, "status")) return _status();
         revert("unknown STEP");
     }
 
@@ -145,6 +146,24 @@ contract DemoGhostVault is Script {
         console.log("Ring size:", n);
         console.log("Fresh payout wallet:", to);
         console.log("Paid to it (wei):", to.balance);
+    }
+
+    function _status() internal view {
+        GhostDividendsCore v = GhostDividendsCore(payable(vm.envAddress("VAULT")));
+        (uint256 epoch, uint256 nextCloseAt, uint256 earning, uint256 waiting, uint256 pool, uint256 claimable, uint256 share, uint256 claims) =
+            v.vaultStatus();
+        console.log("Epoch:", epoch);
+        console.log("Next close at:", nextCloseAt);
+        console.log("Block time:", block.timestamp);
+        console.log("Notes earning:", earning);
+        console.log("Notes waiting:", waiting);
+        console.log("Pool this epoch (wei):", pool);
+        console.log("Claimable epoch:", claimable);
+        console.log("Share per note (wei):", share);
+        console.log("Claims made:", claims);
+        console.log("Total notes:", v.noteCount());
+        console.log("Vault balance (wei):", address(v).balance);
+        console.log("Total claimed (wei):", v.totalClaimed());
     }
 
     // ── ffi helpers (sdk/cli.ts) ──────────────────────────────────────────────

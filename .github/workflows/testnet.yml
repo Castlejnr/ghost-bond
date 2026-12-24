@@ -45,7 +45,7 @@ jobs:
           ADDR=$(cast wallet address --private-key "$KEY")
           for kv in $EXTRA_ENV; do export "$kv"; done
           echo "Operator $ADDR: $(cast balance "$ADDR" --rpc-url "$BSC_TESTNET_RPC" --ether) tBNB" | tee -a "$GITHUB_STEP_SUMMARY"
-          forge script "$SCRIPT" --rpc-url "$BSC_TESTNET_RPC" --broadcast --private-key "$KEY" --legacy --with-gas-price 1gwei --slow -vvv 2>&1 | tee run.log
+          forge script "$SCRIPT" --rpc-url "$BSC_TESTNET_RPC" --broadcast --private-key "$KEY" --legacy --with-gas-price 1gwei --slow -vv 2>&1 | tee run.log
           echo '```' >> "$GITHUB_STEP_SUMMARY"; grep -E "^\s+[A-Za-z].*" run.log | grep -vE "^\s+(\[|├|└|│)" | tail -40 >> "$GITHUB_STEP_SUMMARY" || true; echo '```' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
