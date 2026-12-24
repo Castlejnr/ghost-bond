@@ -4,7 +4,7 @@ name: Sealed Dev Bond
 # against the live Pool Launch Portal. Nothing here broadcasts a transaction.
 on:
   push:
-    paths: ["devbond/**", "contracts/src/devbond/**", "contracts/test/devbond/**", ".github/workflows/devbond.yml"]
+    paths: ["devbond/**", "contracts/src/devbond/**", "contracts/test/devbond/**", "contracts/script/DeploySealedBond.s.sol", "ui/sealed-bond-launcher/**", ".github/workflows/devbond.yml"]
   workflow_dispatch:
 
 env:
@@ -16,6 +16,8 @@ jobs:
   zk:
     name: Circuit, real proof, generated verifier
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,6 +75,18 @@ jobs:
         run: |
           forge test --match-path "test/devbond/*.t.sol" -vv | tee test.log
           grep -E "PASS|FAIL|SKIP|gas: create|runtime size" test.log >> "$GITHUB_STEP_SUMMARY"
+      - name: Commit the generated verifier (deterministic from the circuit) if it changed
+        if: github.event_name == 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p devbond/verifier/vk
+          cp devbond/circuits/sealed_bond/target/proof/vk devbond/verifier/vk/vk
+          git add -f devbond/verifier/src/BondHonkVerifier.sol devbond/verifier/vk/vk contracts/test/devbond/vectors/generated/verifier.bytecode.hex
+          if git diff --cached --quiet; then echo "verifier unchanged"; else
+            git commit -m "Sealed Dev Bond: regenerate UltraHonk verifier [skip ci]"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: sealed-bond-zk
