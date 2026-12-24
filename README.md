@@ -37,11 +37,15 @@ Actions → **Deploy to BNB testnet** → Run workflow. Needs the `DEPLOYER_KEY`
 
 | Contract | Address |
 |---|---|
-| GhostDividendsPoolFactory (pl-v1) | `0xF56aA4fe4EabC09136D9539253F6171D48538Aac` |
-| Vault beacon | `0x2aDe7D4d46ea311C5Ecd50F51FC157cAfC56dc44` |
-| Vault implementation | `0x62a4f9e3Cf4Ef0a2f1c39650d17E19F17ec3bEa5` |
-| Demo vault (stand-in ERC20 until the joint Pool Launch) | `0x0f9a86C4Da1f22216F466B39ee0728Fa0a33CD36` |
-| Demo token | `0x16286923B7761ac249A654f4E16dcCc391D820F1` |
+| GhostDividendsPoolFactory (pl-v1), Flap Trigger wired | `0xe560f17C56b3058c79CF0F1CEFd8918e22330e8d` |
+| Vault beacon | `0xA20ACd2159d87ad9cF7E91927A4CdFDdceDB1B63` |
+| Vault implementation | `0xd14e5650191d10e168Bbc01d9Eaaf40c5B96C9eC` |
+| Flap Trigger service | `0x560E9830926C9e0EB98a59c6b9902383Fc0D9Eb2` |
+| Claim relayer | `https://ghostbond.vercel.app` (wallet `0xAd61041024cd2Cc9eaDBFc4f06B571B7d3A2af6d`) |
+
+The vault factory hands every new vault Flap's Trigger, so each dividend round schedules the next close by itself. `closeEpoch()` stays open to anyone as a fallback.
+
+Earlier deployment, used for the demo run below (no Trigger): factory `0xF56aA4fe4EabC09136D9539253F6171D48538Aac`, demo vault `0x0f9a86C4Da1f22216F466B39ee0728Fa0a33CD36` on a stand-in ERC20 `0x16286923B7761ac249A654f4E16dcCc391D820F1`.
 
 ### Testnet demo run (Dec 24, 2026)
 

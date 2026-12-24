@@ -31,7 +31,7 @@ jobs:
         working-directory: contracts
 
   flap-ui:
-    name: Flap Vault UI (vault:check)
+    name: Flap UI (vault + launcher checks, handoff ZIP)
     runs-on: ubuntu-24.04 # Playwright Chromium has no build for ubuntu 26.04 yet
     env:
       FLAP_TEMPLATE_COMMIT: 1665d136efe89c63c761bf6f531c8da693db17f6
@@ -68,11 +68,31 @@ jobs:
           yarn vault:package ghost-dividends | tee package.log
           yarn vault:verify-package dist/ghost-dividends.zip
         working-directory: ${{ runner.temp }}/tpl
+      - name: launcher:check-source and launcher:package (Sealed Dev Bond)
+        run: |
+          yarn launcher:check-source "$GITHUB_WORKSPACE/ui/sealed-bond-launcher" | tee launcher-check.log
+          yarn launcher:package "$GITHUB_WORKSPACE/ui/sealed-bond-launcher" "$RUNNER_TEMP/sealed-dev-bond-launcher.zip"
+        working-directory: ${{ runner.temp }}/tpl
+      - name: Build the factory-pair handoff ZIP for Flap
+        # Flap's launcher-runtime guide: a factory pair demo is one handoff ZIP with both source
+        # directories, both testnet factory addresses and the Vault acceptance token, plus the verified Vault package.
+        run: |
+          H="$RUNNER_TEMP/handoff/ghost-bond"
+          mkdir -p "$H/sources"
+          cp -r ui/ghost-dividends "$H/sources/ghost-dividends"
+          cp -r ui/sealed-bond-launcher "$H/sources/sealed-bond-launcher"
+          cp "$RUNNER_TEMP/tpl/dist/ghost-dividends.zip" "$H/ghost-dividends.zip"
+          cp "$RUNNER_TEMP/sealed-dev-bond-launcher.zip" "$H/sealed-dev-bond-launcher.zip"
+          cp docs/flap-handoff.md "$H/HANDOFF.md"
+          (cd "$H" && sha256sum ghost-dividends.zip sealed-dev-bond-launcher.zip > SHA256SUMS)
+          cd "$RUNNER_TEMP/handoff" && zip -qrX ghost-bond-flap-handoff.zip ghost-bond
+          unzip -l ghost-bond-flap-handoff.zip | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ghost-dividends-flap-package
+          name: ghost-bond-flap-handoff
           path: |
-            ${{ runner.temp }}/tpl/dist/ghost-dividends.zip
+            ${{ runner.temp }}/handoff/ghost-bond-flap-handoff.zip
             ${{ runner.temp }}/tpl/package.log
+            ${{ runner.temp }}/tpl/launcher-check.log
             ${{ runner.temp }}/tpl/test-results/
