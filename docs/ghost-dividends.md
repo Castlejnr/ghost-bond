@@ -17,6 +17,7 @@ Tax-dividend tokens leak their holders. Every payout is a public transfer from t
 2. **Earn.** The token's tax arrives at the vault as BNB (`receive()`, no external calls). Revenue is pooled per epoch; when the epoch closes (Flap Trigger, or anyone once due) the pool is split evenly across every note that was shielded for the whole epoch. Any other BNB sent in — like the Sealed Dev Bond's early-exit penalty — is pooled and paid the same way.
 3. **Ghost claim.** To collect a note's share, the holder signs a *linkable ring signature* over a ring of eligible notes (theirs plus up to 15 others), naming any payout wallet. The vault checks the proof on-chain and pays that wallet. The proof shows "one of these notes is mine" without revealing which.
 4. **Exit.** A holder can unshield a note at any time; tokens return to the owner and the note stops earning from that epoch.
+5. **Or claim automatically.** A holder can sign claims for the next 1 to 12 rounds at once. Each round's base point H_e is fixed in advance, so these signatures are valid before the round even starts. The relayer keeps them and sends each one when its round closes, like an auto-send, and the holder never has to come back. It checks every claim against the vault before keeping it, and dry-runs it before sending.
 
 Unclaimed shares roll into the next epoch, so nothing gets stuck.
 
@@ -40,7 +41,11 @@ The claim proof is an event-linkable ring signature over BN254 (alt_bn128), a Fi
 | How much each epoch paid per note | Which note any single claim came from |
 | That a claim happened, and its payout wallet | Links between one holder's claims in different epochs |
 
+**If the relayer is down, nothing is lost.** Claims never depend on it: every round stays claimable straight from the vault contract, from your own wallet or by anyone you hand a signed claim to, until that round's claim window closes. Automatic claims are only a convenience on top.
+
 Payout wallets never need BNB first: the claim fixes a relayer fee, any relayer (or anyone holding a *claim ticket*) can submit it, and the relayer can only send or refuse, never redirect. Submitting from your own holding wallet still works but would link the two; the UI warns about this.
+
+Automatic claims trade a little privacy for convenience: every round you sign pays the same wallet, so those rounds can be linked to each other (not to your notes). Use separate payout wallets per batch if that matters to you.
 
 The anonymity set per claim is the ring (all eligible notes up to 16, otherwise 15 random decoys plus your own). Fixed note sizes mean every claim in an epoch pays the same amount, so amounts don't give holders away.
 

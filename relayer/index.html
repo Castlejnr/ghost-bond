@@ -59,10 +59,12 @@
     <ul>
       <li><code>GET /api/info</code>: relayer address, fee and balance</li>
       <li><code>POST /api/relay</code>: a ring-signed claim; the relayer checks it on-chain first and sends it only if it would succeed</li>
+      <li><code>POST /api/auto</code>: signed claims for future rounds; the relayer sends each one when its round closes</li>
+      <li><code>POST /api/auto-run</code>: sends every waiting claim whose round is open (anyone may call it)</li>
     </ul>
   </div>
 
-  <footer>The relayer can't change who gets paid: the payout wallet and fee are part of the signed claim.</footer>
+  <footer>The relayer can't change who gets paid: the payout wallet and fee are part of the signed claim. If it goes down, every round stays claimable straight from the vault contract.</footer>
 </main>
 <script>
   const fmt = (wei) => (Number(BigInt(wei) / 10n ** 12n) / 1e6).toLocaleString(undefined, { maximumFractionDigits: 6 }) + " tBNB";
