@@ -35,13 +35,13 @@ jobs:
       - name: Broadcast
         working-directory: contracts
         env:
-          OPERATOR_KEY: ${{ secrets.OPERATOR_KEY }}
+          OPERATOR_KEY: ${{ secrets.OPERATOR_KEY || secrets.DEPLOYER_KEY }}
           SCRIPT: ${{ inputs.script }}
           EXTRA_ENV: ${{ inputs.env }}
         run: |
           set -euo pipefail
           KEY="$OPERATOR_KEY"
-          test -n "$KEY" || { echo "::error::Add the OPERATOR_KEY repo secret first"; exit 1; }
+          test -n "$KEY" || { echo "::error::No OPERATOR_KEY (or DEPLOYER_KEY) repo Actions secret is visible to this workflow"; exit 1; }
           ADDR=$(cast wallet address --private-key "$KEY")
           for kv in $EXTRA_ENV; do export "$kv"; done
           echo "Operator $ADDR: $(cast balance "$ADDR" --rpc-url "$BSC_TESTNET_RPC" --ether) tBNB" | tee -a "$GITHUB_STEP_SUMMARY"
