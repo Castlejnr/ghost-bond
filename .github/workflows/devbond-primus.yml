@@ -15,6 +15,10 @@ on:
         description: "X handle(s) for the Ethos lookup (probe: comma separated)"
         required: true
         default: ethos_network
+      node_version:
+        description: "Node.js version"
+        required: false
+        default: "22"
       options:
         description: "attest only, for diagnosis: KEY=VALUE env (ALGORITHM, SSL_CIPHER, TEST_URL, TEST_PATH)"
         required: false
@@ -35,7 +39,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ inputs.node_version }}
       - run: npm install --no-audit --no-fund
       - name: Probe
         if: inputs.mode == 'probe'
