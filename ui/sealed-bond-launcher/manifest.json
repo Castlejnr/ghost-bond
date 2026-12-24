@@ -4,7 +4,7 @@
   "artifactId": "sealed-dev-bond-launcher",
   "name": "Sealed Dev Bond",
   "chainId": 97,
-  "factoryAddress": "0x0000000000000000000000000000000000000001",
+  "factoryAddress": "0xbc58dd656a8e05293268599c2915b1b886e7e5f7",
   "configContract": "launcher-config-preview/v1",
   "surfaces": ["launcher-config", "launcher-ui"],
   "entry": "Component.tsx",
