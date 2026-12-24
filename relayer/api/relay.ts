@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { isAddress, type Address } from "viem";
+import { isAddress, parseGwei, type Address } from "viem";
 import { claimAbi, clients, cors, FEE_WEI } from "./_shared";
 
 // Submits a ring-signed claim. The relayer learns nothing the chain won't show:
@@ -36,7 +36,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const { account, pub, wallet } = clients();
     // Dry run first: only spend gas on claims the vault will accept.
     const sim = await pub.simulateContract({ account, address: b.vault as Address, abi: claimAbi, functionName: "claim", args });
-    const hash = await wallet.writeContract(sim.request);
+    // BNB testnet rejects tiny tips, so pay a flat legacy gas price.
+    const hash = await wallet.writeContract({ ...sim.request, type: "legacy", gasPrice: parseGwei("1") });
     return res.status(200).json({ hash });
   } catch (e) {
     const msg = (e as { shortMessage?: string }).shortMessage ?? (e as Error).message;
