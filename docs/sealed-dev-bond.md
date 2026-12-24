@@ -27,7 +27,9 @@ A bond from a fresh account with nothing to lose means little, so the bond also 
 
 This borrows from Ethos (vouches backed by stake, reputation that builds over time) and closes the gap where a voucher loses nothing when the person they vouched for runs a scam.
 
-A track record can only show good history: a dev can start a fresh ID, but then shows as New. A broken bond can't be hidden, because breaking it reveals the account.
+- **Burned accounts can't start over.** Breaking a bond reveals the account and puts it on a public **burned list** (`SealedBondBurnList`, an indexed Merkle tree, Poseidon2, depth 10). Every bond proof also shows, without naming its account, that the account is not on that list. So a dev who broke a bond can't come back with the same X account and a new identity secret to show a clean record. The list keeps its last 64 roots valid, so a burn between proving and launching doesn't void a proof.
+
+A dev can still start a fresh track-record ID with a new secret if they never broke a bond, but then the record shows New: good history has to be earned and can't be copied.
 
 **Limit:** the bond covers the dev's bonded share. It can't see tokens the dev buys and sells from other wallets.
 
@@ -61,8 +63,9 @@ A track record can only show good history: a dev can start a fresh ID, but then 
 
 ## Tests
 
-- 25 unit tests: bond checked at creation, a proof copied to another wallet is refused, account-age bound, raise and refunds, pro-rata claims, kept bond via Trigger, early exit reveal, slash and stake to the vault, a vault that refuses the stake, Guardian-only upgrades, vouches returned when kept or when the raise misses and lost to holders when broken, a track record built across three launches up to Trusted, zero-stake bonds that don't count, only Launchers can write the record, a proof can't post under another track-record ID, an Ethos floor is shown and can't be raised past the proof, and stale attestations or a factory with no Primus attestor are refused.
+- 28 unit tests: bond checked at creation, a proof copied to another wallet is refused, account-age bound, raise and refunds, pro-rata claims, kept bond via Trigger, early exit reveal, slash and stake to the vault, a vault that refuses the stake, Guardian-only upgrades, vouches returned when kept or when the raise misses and lost to holders when broken, a track record built across three launches up to Trusted, zero-stake bonds that don't count, only Launchers can write the record, a proof can't post under another track-record ID, an Ethos floor is shown and can't be raised past the proof, and stale attestations or a factory with no Primus attestor are refused.
 - A real proof against the generated verifier: verifies, and fails for another creator; creating a Launcher with it costs about 3.2M gas.
 - Fork tests against the live Pool Launch Portal on BNB Testnet: broken bond, kept bond, the full entry with the Ghost vault receiving tax and the forfeited stake, and the smallest raise the Portal accepts.
-- Circuit tamper checks: a wrong commitment, creator, oracle, domain, type hash, tweet, account ID, age bound, track-record ID or identity secret, an Ethos floor above the score, another attestor, a changed attestation time or score, or a score claim with Ethos off makes the proof impossible. A bond without Ethos still proves.
+- Burned list: Poseidon2 on-chain (vendored from zemse/poseidon2-evm) and in the circuit give the same empty root; a broken bond puts the account on the list; sorted inserts, duplicates and access are checked.
+- Circuit tamper checks: a wrong commitment, creator, oracle, domain, type hash, tweet, account ID, age bound, track-record ID or identity secret, an Ethos floor above the score, another attestor, a changed attestation time or score, a score claim with Ethos off, or a wrong burned-list root or low leaf makes the proof impossible. A bond without Ethos still proves.
 - Ethos through Primus: the circuit is tested with a stand-in attestor key in Primus's exact attestation format. Primus Network's BNB Testnet contracts answer (fee 0.0001 tBNB per attestation), but its one testnet attestor refused every connection on Dec 24, so a live Ethos attestation is still to come.

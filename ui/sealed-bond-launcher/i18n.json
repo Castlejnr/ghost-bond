@@ -137,7 +137,8 @@
     "ethosFloor": "Ethos score (proved privately)",
     "atLeast": "at least",
     "ethosNone": "not claimed",
-    "howEthos": "The dev can also prove a floor on their Ethos score: a Primus zkTLS attestor signs what Ethos's public API returned for the same X account, and the proof checks it without showing the account or the exact score."
+    "howEthos": "The dev can also prove a floor on their Ethos score: a Primus zkTLS attestor signs what Ethos's public API returned for the same X account, and the proof checks it without showing the account or the exact score.",
+    "howBurned": "Accounts revealed by a broken bond go on a public burned list. Every new bond proves its account is not on that list, without naming it, so a burned account can't come back with a clean record."
   },
   "zh": {
     "network": "BSC 测试网",
@@ -277,7 +278,8 @@
     "ethosFloor": "Ethos 分数（私密证明）",
     "atLeast": "至少",
     "ethosNone": "未声明",
-    "howEthos": "开发者还可以证明 Ethos 分数下限：Primus zkTLS 证明者签署 Ethos 公共 API 对同一 X 账号返回的结果，证明在不暴露账号和具体分数的情况下检查它。"
+    "howEthos": "开发者还可以证明 Ethos 分数下限：Primus zkTLS 证明者签署 Ethos 公共 API 对同一 X 账号返回的结果，证明在不暴露账号和具体分数的情况下检查它。",
+    "howBurned": "因违约而公开的账号会进入公开的黑名单。每个新担保都会在不暴露账号的情况下证明其账号不在名单上，因此违约账号无法换个干净履历重来。"
   },
   "ko": {
     "network": "BSC 테스트넷",
@@ -417,6 +419,7 @@
     "ethosFloor": "Ethos 점수 (비공개 증명)",
     "atLeast": "최소",
     "ethosNone": "주장 안 함",
-    "howEthos": "개발자는 Ethos 점수 하한도 증명할 수 있습니다. Primus zkTLS 증명자가 같은 X 계정에 대해 Ethos 공개 API가 돌려준 값을 서명하고, 증명은 계정이나 정확한 점수를 드러내지 않고 이를 확인합니다."
+    "howEthos": "개발자는 Ethos 점수 하한도 증명할 수 있습니다. Primus zkTLS 증명자가 같은 X 계정에 대해 Ethos 공개 API가 돌려준 값을 서명하고, 증명은 계정이나 정확한 점수를 드러내지 않고 이를 확인합니다.",
+    "howBurned": "담보를 어겨 공개된 계정은 공개 소각 목록에 올라갑니다. 새 담보는 계정을 밝히지 않고 그 목록에 없음을 증명하므로, 소각된 계정은 깨끗한 이력으로 돌아올 수 없습니다."
   }
 }

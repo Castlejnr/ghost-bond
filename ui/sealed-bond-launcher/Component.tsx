@@ -81,7 +81,8 @@ const bondConfig: readonly AbiParameter[] = [{
     { name: "bondBps", type: "uint16" }, { name: "lockDuration", type: "uint64" }, { name: "slashBps", type: "uint16" },
     { name: "noteSize", type: "uint256" }, { name: "epochLength", type: "uint256" },
     { name: "commitment", type: "uint256" }, { name: "xIdMax", type: "uint256" }, { name: "repId", type: "uint256" },
-    { name: "ethosMinScore", type: "uint16" }, { name: "ethosTimestamp", type: "uint64" }, { name: "proof", type: "bytes" },
+    { name: "ethosMinScore", type: "uint16" }, { name: "ethosTimestamp", type: "uint64" },
+    { name: "burnedRoot", type: "uint256" }, { name: "proof", type: "bytes" },
   ],
 }];
 
@@ -252,7 +253,7 @@ function Datum({ label, children }: { label: string; children: ReactNode }) {
 }
 
 // ── bond-proof.json from devbond/cli ──────────────────────────────────────
-type Bond = { creator: string; commitment: string; xIdMax: string; repId: string; ethosMinScore: number; ethosTimestamp: string; proof: string };
+type Bond = { creator: string; commitment: string; xIdMax: string; repId: string; ethosMinScore: number; ethosTimestamp: string; burnedRoot: string; proof: string };
 
 function parseBond(text: string): Bond | null {
   try {
@@ -264,10 +265,12 @@ function parseBond(text: string): Bond | null {
     const proof = typeof j.proof === "string" ? j.proof : "";
     const ethosMinScore = typeof j.ethosMinScore === "number" && Number.isInteger(j.ethosMinScore) ? j.ethosMinScore : 0;
     const ethosTimestamp = typeof j.ethosTimestamp === "string" ? j.ethosTimestamp : "0";
+    const burnedRoot = typeof j.burnedRoot === "string" ? j.burnedRoot : "";
+    if (!hashPattern.test(burnedRoot)) return null;
     if (ethosMinScore < 0 || ethosMinScore > 2800 || !unsigned.test(ethosTimestamp)) return null;
     if (!addressPattern.test(creator) || !hashPattern.test(commitment) || !unsigned.test(xIdMax) || !hashPattern.test(repId)) return null;
     if (!/^0x([a-f0-9]{2}){1000,40000}$/i.test(proof)) return null;
-    return { creator: creator.toLowerCase(), commitment, xIdMax, repId, ethosMinScore, ethosTimestamp, proof };
+    return { creator: creator.toLowerCase(), commitment, xIdMax, repId, ethosMinScore, ethosTimestamp, burnedRoot, proof };
   } catch {
     return null;
   }
@@ -341,7 +344,8 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
         saleDuration: draft.saleDuration, bondBps: draft.bondBps, lockDuration: draft.lockDuration, slashBps: draft.slashBps,
         noteSize: draft.noteSize, epochLength: draft.epochLength, commitment: BigInt(draft.bond.commitment),
         xIdMax: BigInt(draft.bond.xIdMax), repId: BigInt(draft.bond.repId),
-        ethosMinScore: draft.bond.ethosMinScore, ethosTimestamp: BigInt(draft.bond.ethosTimestamp), proof: draft.bond.proof,
+        ethosMinScore: draft.bond.ethosMinScore, ethosTimestamp: BigInt(draft.bond.ethosTimestamp),
+        burnedRoot: BigInt(draft.bond.burnedRoot), proof: draft.bond.proof,
       }]);
       if (!configuration) { setError(m.prepareError); return; }
       setPrepared({ configuration, account, valueWei: (BigInt(quoted) + draft.stake).toString() });
@@ -691,7 +695,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
             <details style={{ borderBlockStart: `1px solid ${rule}`, paddingBlockStart: 12 }}>
               <summary style={{ fontWeight: 700, cursor: "pointer" }}>{m.howTitle}</summary>
               <ol style={{ margin: "10px 0 0", paddingInlineStart: 20, display: "grid", gap: 6, fontSize: 14 }}>
-                <li>{m.how1}</li><li>{m.how2}</li><li>{m.how3}</li><li>{m.how4}</li><li>{m.howTrack}</li><li>{m.howEthos}</li><li>{m.howVouch}</li><li>{m.howLimit}</li>
+                <li>{m.how1}</li><li>{m.how2}</li><li>{m.how3}</li><li>{m.how4}</li><li>{m.howTrack}</li><li>{m.howEthos}</li><li>{m.howBurned}</li><li>{m.howVouch}</li><li>{m.howLimit}</li>
               </ol>
             </details>
             <details style={{ borderBlockStart: `1px solid ${rule}`, paddingBlockStart: 12 }}>

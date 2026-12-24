@@ -9,6 +9,10 @@ import {SealedBondLauncher, BondConfig, ISealedBondFactoryConfig, ISealedBondRep
 import {IPortal} from "src/flap/IPortal.sol";
 import {IFlapTriggerServiceLite} from "./interfaces/IFlapTrigger.sol";
 
+interface IBurnList {
+    function burn(uint128 xId, uint32 lowIndex) external returns (bool);
+}
+
 /// @title SealedBondLauncherFactory
 /// @notice Launcher factory for `SealedBondLauncher` (Flap Pool Launch, spec lf-v1).
 ///
@@ -37,6 +41,8 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
     address public immutable override triggerService;
     /// @notice Primus zkTLS attestor trusted for Ethos score attestations (zero = Ethos claims off).
     address public immutable override ethosAttestor;
+    /// @notice X accounts revealed by broken bonds; every bond proof shows its account is not on it.
+    address public immutable override burnList;
 
     uint256 public constant MIN_TARGET = 0.01 ether;
     uint256 public constant MAX_TARGET = 10_000 ether;
@@ -98,11 +104,14 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         address ghostVaultFactory;
         address triggerService;
         address ethosAttestor;
+        address burnList;
     }
 
     constructor(Deps memory d) {
-        if (d.hub == address(0) || d.guardian == address(0) || d.bondVerifier == address(0) || d.xVerifier == address(0))
-        {
+        if (
+            d.hub == address(0) || d.guardian == address(0) || d.bondVerifier == address(0) || d.xVerifier == address(0)
+                || d.burnList == address(0)
+        ) {
             revert ZeroAddress();
         }
         hub = d.hub;
@@ -114,6 +123,7 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         ghostVaultFactory = d.ghostVaultFactory;
         triggerService = d.triggerService;
         ethosAttestor = d.ethosAttestor;
+        burnList = d.burnList;
         beacon = address(new UpgradeableBeacon(address(this), address(new SealedBondLauncher())));
     }
 
@@ -176,7 +186,12 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         emit ReputationUpdated(repId, msg.sender, tierOf(repId));
     }
 
-    function recordBroken(uint256 repId, uint256, uint256 vouched) external override onlyLauncher {
+    function recordBroken(uint256 repId, uint256, uint256 vouched, uint128 xId, uint32 burnLowIndex)
+        external
+        override
+        onlyLauncher
+    {
+        IBurnList(burnList).burn(xId, burnLowIndex);
         Reputation storage r = _rep[repId];
         r.broken += 1;
         if (r.active > 0) r.active -= 1;
@@ -233,7 +248,7 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
     function launcherDataSchema() external pure override returns (LauncherDataSchema memory schema) {
         schema.description =
             "Sealed Dev Bond launch: the dev bonds a sealed, Flap-verified X account with a zero-knowledge proof before the raise opens. The dev's token share is locked until the unlock date; taking it out early reveals the X account on-chain, gives part of it to backers and sends the dev's BNB stake, plus any BNB others vouched, to the Ghost Dividends vault. Each sealed account builds a track record of bonds kept and broken without being named, and can privately prove an Ethos score floor through a Primus zkTLS attestation. Backers fund the pool; if the target is missed, contributions are refunded.";
-        FieldDescriptor[] memory f = new FieldDescriptor[](17);
+        FieldDescriptor[] memory f = new FieldDescriptor[](18);
         f[0] = FieldDescriptor("name", "string", "Token name", 0);
         f[1] = FieldDescriptor("symbol", "string", "Token symbol", 0);
         f[2] = FieldDescriptor("meta", "metadata", "Token details", 0);
@@ -250,7 +265,8 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         f[13] = FieldDescriptor("repId", "uint256", "Sealed track-record ID (from bond-proof.json)", 0);
         f[14] = FieldDescriptor("ethosMinScore", "uint16", "Ethos score floor proved privately, 0 = none (from bond-proof.json)", 0);
         f[15] = FieldDescriptor("ethosTimestamp", "uint64", "Primus attestation time in ms (from bond-proof.json)", 0);
-        f[16] = FieldDescriptor("proof", "bytes", "Zero-knowledge bond proof (from bond-proof.json)", 0);
+        f[16] = FieldDescriptor("burnedRoot", "uint256", "Burned-list root the proof was made against (from bond-proof.json)", 0);
+        f[17] = FieldDescriptor("proof", "bytes", "Zero-knowledge bond proof (from bond-proof.json)", 0);
         schema.fields = f;
     }
 }

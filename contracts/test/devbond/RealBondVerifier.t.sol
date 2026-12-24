@@ -6,6 +6,8 @@ import {stdJson} from "forge-std/StdJson.sol";
 import {IBondProofVerifier} from "src/devbond/interfaces/IBondInterfaces.sol";
 import {SealedBondLauncher, BondConfig} from "src/devbond/SealedBondLauncher.sol";
 import {SealedBondLauncherFactory} from "src/devbond/SealedBondLauncherFactory.sol";
+import {SealedBondBurnList} from "src/devbond/SealedBondBurnList.sol";
+import {Poseidon2Hasher} from "src/devbond/Poseidon2Hasher.sol";
 import {MockPortal, MockXVerifier} from "test/devbond/mocks/Mocks.sol";
 import {BondVerifierLoader} from "script/devbond/BondVerifierLoader.sol";
 
@@ -53,7 +55,8 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
             return;
         }
         string memory j = vm.readFile("test/devbond/vectors/mock-attestation.json");
-        assertEq(pi.length, 13, "13 public inputs");
+        assertEq(pi.length, 14, "14 public inputs");
+        assertEq(uint256(pi[13]), uint256(j.readBytes32(".burnedRoot")), "burned-list root");
         assertEq(uint256(pi[9]), 1, "Ethos claim on");
         assertEq(uint256(pi[10]), j.readUint(".ethosMinScore"), "Ethos floor");
         assertEq(address(uint160(uint256(pi[11]))), j.readAddress(".ethosAttestor"), "Primus attestor");
@@ -82,6 +85,7 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
         MockXVerifier xv = new MockXVerifier(j.readAddress(".oracle"));
         vm.etch(XVERIFIER, address(xv).code);
         MockPortal portal = new MockPortal();
+        SealedBondBurnList bl = new SealedBondBurnList(address(new Poseidon2Hasher()));
         SealedBondLauncherFactory f = new SealedBondLauncherFactory(
             SealedBondLauncherFactory.Deps({
                 hub: address(portal),
@@ -92,9 +96,11 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
                 attestTypeHash: TYPEHASH,
                 ghostVaultFactory: address(0),
                 triggerService: address(0),
-                ethosAttestor: j.readAddress(".ethosAttestor")
+                ethosAttestor: j.readAddress(".ethosAttestor"),
+                burnList: address(bl)
             })
         );
+        bl.bind(address(f));
         BondConfig memory c;
         c.name = "Real Proof";
         c.symbol = "REAL";
@@ -108,6 +114,7 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
         c.repId = uint256(j.readBytes32(".repId"));
         c.ethosMinScore = uint16(j.readUint(".ethosMinScore"));
         c.ethosTimestamp = uint64(vm.parseUint(j.readString(".ethosTimestamp")));
+        c.burnedRoot = bl.root(); // the empty list: Solidity's Poseidon2 root must equal the circuit's
         c.proof = proof;
         address dev = j.readAddress(".creator");
         vm.deal(dev, 1 ether);

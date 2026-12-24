@@ -13,13 +13,16 @@
 //      sealed account that stays the same across launches (the dev keeps id_secret),
 //      so bonds kept and broken add up to a track record without naming the account;
 //   6. optional (ethos_on = 1): a Primus zkTLS attestor signed Ethos's score for the same X handle,
-//      and that score is at least min_score (see ethos.nr). The score and the handle stay private.
+//      and that score is at least min_score (see ethos.nr). The score and the handle stay private;
+//   7. the account is not on the burned list (accounts already revealed by a broken bond), so a burned
+//      account cannot start a fresh track record with a new id_secret (see burned.nr).
 //
 // The reveal later happens on-chain with the raw attestation: the contract checks it
 // with XGeneralVerifier.verify() and recomputes `commitment` from (secret, xId, creator).
 
 use keccak256::keccak256;
 mod ethos;
+mod burned;
 
 global HANDLE_MAX: u32 = 15; // X handles are at most 15 characters
 global PREFIX: [u8; 9] = [102, 108, 97, 112, 98, 111, 110, 100, 58]; // "flapbond:"
@@ -154,6 +157,12 @@ fn main(
     e_signature: [u8; 64],
     e_pub_x: [u8; 32],
     e_pub_y: [u8; 32],
+    // private: burned-list non-membership witness
+    b_low_value: Field,
+    b_low_next_index: Field,
+    b_low_next_value: Field,
+    b_low_index: u32,
+    b_path: [Field; 10],
     // public
     commitment: pub Field,
     creator: pub Field,
@@ -168,6 +177,7 @@ fn main(
     min_score: pub Field,
     ethos_attestor: pub Field,
     ethos_timestamp: pub Field,
+    burned_root: pub Field,
 ) {
     // handle: 1..15 bytes, zero padded
     assert((handle_len >= 1) & (handle_len <= HANDLE_MAX));
@@ -212,6 +222,17 @@ fn main(
 
     // 5. track-record ID for this sealed account
     assert(rep_id_of(id_secret, x_id) == rep_id);
+
+    // 7. not a burned account
+    burned::assert_not_burned(
+        x_id,
+        b_low_value,
+        b_low_next_index,
+        b_low_next_value,
+        b_low_index,
+        b_path,
+        burned_root,
+    );
 
     // 6. Ethos score, if claimed
     assert(ethos_on * (1 - ethos_on) == 0);

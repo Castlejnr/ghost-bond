@@ -24,6 +24,8 @@ const cases = {
   tampered_score: [set(good, "e_score", '["49", "57", "57", "57"]'), false],
   ethos_off_but_claims_score: [set(good, "ethos_on", '"0"'), false],
   ethos_on_not_bool: [set(good, "ethos_on", '"2"'), false],
+  wrong_burned_root: [set(good, "burned_root", '"77"'), false],
+  low_leaf_not_below: [set(set(good, "b_low_value", '"1234567890123456789"'), "burned_root", '"1"'), false],
   no_ethos_ok: [readFileSync(dir + "Prover_noethos.toml", "utf8"), true],
   wrong_id_secret: [set(good, "id_secret", "[" + Array(32).fill('"1"').join(", ") + "]"), false],
 };

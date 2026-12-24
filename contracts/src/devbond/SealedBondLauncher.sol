@@ -40,6 +40,8 @@ string constant BOND_SUMMARY_EN =
 /// @param ethosMinScore Optional (0 = none): the proof also shows that a Primus zkTLS attestor signed Ethos's
 ///                     score for the bonded X account and that it is at least this. The score stays private.
 /// @param ethosTimestamp Time (ms) of that Primus attestation; must be under 30 days old at creation.
+/// @param burnedRoot   Root of the burned list (SealedBondBurnList) the proof shows the account is not on.
+///                     Must be one of the list's last 64 roots.
 /// @param proof        UltraHonk proof from circuits/sealed_bond, made by the dev with cli/bond.mjs.
 ///                     No valid sealed bond, no Launcher: it is checked when the Launcher is created.
 struct BondConfig {
@@ -59,6 +61,7 @@ struct BondConfig {
     uint256 repId;
     uint16 ethosMinScore;
     uint64 ethosTimestamp;
+    uint256 burnedRoot;
     bytes proof;
 }
 
@@ -71,13 +74,18 @@ interface ISealedBondFactoryConfig {
     function ghostVaultFactory() external view returns (address);
     function triggerService() external view returns (address);
     function ethosAttestor() external view returns (address);
+    function burnList() external view returns (address);
+}
+
+interface IBurnListLite {
+    function isKnownRoot(uint256 root) external view returns (bool);
 }
 
 /// @notice The factory's track-record registry, written only by its own Launchers.
 interface ISealedBondReputation {
     function recordLaunch(uint256 repId, uint256 stake) external;
     function recordKept(uint256 repId, uint256 stake, uint64 lockDuration, uint256 vouched) external;
-    function recordBroken(uint256 repId, uint256 stake, uint256 vouched) external;
+    function recordBroken(uint256 repId, uint256 stake, uint256 vouched, uint128 xId, uint32 burnLowIndex) external;
     function reputationPacked(uint256 repId) external view returns (uint256);
 }
 
@@ -221,6 +229,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     error NothingToWithdraw();
     error EthosUnavailable();
     error EthosAttestationStale();
+    error UnknownBurnedRoot();
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -244,7 +253,8 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         symbol = c.symbol;
         meta = c.meta;
 
-        _checkBond(c.commitment, c.xIdMax, c.repId, c.ethosMinScore, c.ethosTimestamp, c.proof);
+        if (!IBurnListLite(_cfg().burnList()).isKnownRoot(c.burnedRoot)) revert UnknownBurnedRoot();
+        _checkBond(c.commitment, c.xIdMax, c.repId, c.ethosMinScore, c.ethosTimestamp, c.burnedRoot, c.proof);
         ethosMinScore = c.ethosMinScore;
         commitment = c.commitment;
         xIdMax = c.xIdMax;
@@ -284,7 +294,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     // ─────────────────────────────────────────────────────────────────────────
 
     /// @dev Public inputs, in circuit order: commitment, creator, domain_hi, domain_lo, type_hi, type_lo,
-    ///      oracle_addr, x_id_max, rep_id, ethos_on, min_score, ethos_attestor, ethos_timestamp. The oracle key is
+    ///      oracle_addr, x_id_max, rep_id, ethos_on, min_score, ethos_attestor, ethos_timestamp, burned_root. The oracle key is
     ///      read live from Flap's X Verifier; the Primus attestor is fixed in the factory.
     function _checkBond(
         uint256 commitment_,
@@ -292,13 +302,14 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         uint256 repId_,
         uint16 ethosMin,
         uint64 ethosTs,
+        uint256 burnedRoot_,
         bytes calldata proof
     ) internal view {
         if (xIdMax_ > maxXIdForMinAge()) revert AccountTooNew();
         ISealedBondFactoryConfig cfg = _cfg();
         address oracle = IXGeneralVerifier(cfg.xVerifier()).oracleKey();
         if (oracle == address(0)) revert OracleMismatch();
-        bytes32[] memory pi = new bytes32[](13);
+        bytes32[] memory pi = new bytes32[](14);
         bytes32 d = cfg.attestDomain();
         bytes32 t = cfg.attestTypeHash();
         pi[0] = bytes32(commitment_);
@@ -322,6 +333,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         } else if (ethosTs != 0) {
             revert InvalidConfig();
         }
+        pi[13] = bytes32(burnedRoot_);
         if (!IBondProofVerifier(cfg.bondVerifier()).verify(proof, pi)) revert BadBondProof();
     }
 
@@ -518,6 +530,8 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     /// @param r        Oracle signature, r.
     /// @param s        Oracle signature, s.
     /// @param secret   The bond secret (its hash is in the tweet; it opens `commitment`).
+    /// @param burnLowIndex The burned-list leaf just below `xId` (`SealedBondBurnList.findLow`): the account goes
+    ///                 on the list so it cannot start a fresh track record.
     function earlyExit(
         uint128 tweetId,
         string calldata xHandle,
@@ -525,7 +539,8 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         uint8 v,
         bytes32 r,
         bytes32 s,
-        bytes32 secret
+        bytes32 secret,
+        uint32 burnLowIndex
     ) external {
         if (msg.sender != creator) revert NotCreator();
         if (phase != Phase.LAUNCHED) revert WrongPhase(phase);
@@ -549,7 +564,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         backerPool += slashed;
         uint256 st = stake;
         uint256 vouchLost = vouched;
-        ISealedBondReputation(factory).recordBroken(repId, st, vouchLost);
+        ISealedBondReputation(factory).recordBroken(repId, st, vouchLost, xId, burnLowIndex);
         stake = 0;
         // Vouches stay counted in `vouched` for the record; nothing is withdrawable after a break.
         st += vouchLost;

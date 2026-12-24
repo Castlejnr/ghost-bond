@@ -112,6 +112,20 @@ const ETHOS_EMPTY = {
   e_signature: new Array(64).fill(0), e_pub_x: new Array(32).fill(0), e_pub_y: new Array(32).fill(0),
 };
 
+// ── Burned list (must match circuits/sealed_bond/src/burned.nr and SealedBondBurnList) ───────────────────
+// Poseidon2 zero hashes of the empty depth-10 tree and its root with only the sentinel leaf (0, 0, 0),
+// printed by circuits/burn_tree (the same Poseidon2 the bond circuit uses).
+export const BURN_ZEROS = [
+  "0x00", "0x0b63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+  "0x0e34ac2c09f45a503d2908bcb12f1cbae5fa4065759c88d501c097506a8b2290", "0x21f9172d72fdcdafc312eee05cf5092980dda821da5b760a9fb8dbdf607c8a20",
+  "0x2373ea368857ec7af97e7b470d705848e2bf93ed7bef142a490f2119bcf82d8e", "0x120157cfaaa49ce3da30f8b47879114977c24b266d58b0ac18b325d878aafddf",
+  "0x01c28fe1059ae0237b72334700697bdf465e03df03986fe05200cadeda66bd76", "0x2d78ed82f93b61ba718b17c2dfe5b52375b4d37cbbed6f1fc98b47614b0cf21b",
+  "0x067243231eddf4222f3911defbba7705aff06ed45960b27f6f91319196ef97e1", "0x1849b85f3c693693e732dfc4577217acc18295193bede09ce8b97ad910310972",
+];
+export const BURN_EMPTY_ROOT = "0x0c6bd69ec2bd83283b3e5b8a7b912c9397467fc5ed96e4a22df0be5916ec3eec";
+/** Witness for an empty burned list: the sentinel leaf at index 0. */
+export const BURN_EMPTY_WITNESS = { lowValue: 0n, lowNextIndex: 0n, lowNextValue: 0n, lowIndex: 0, path: BURN_ZEROS, root: BURN_EMPTY_ROOT };
+
 /** EIP-712 domain separator from a domain object (name, version, chainId, verifyingContract). */
 export function domainSeparator(domain) {
   // hashTypedData with an empty message type is not allowed, so compute it directly.
@@ -153,7 +167,7 @@ export function splitHalves(hex32) {
 const SECP_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 
 /** Prover.toml for the circuit. */
-export async function proverInputs({ secret, idSecret, attestation, signature, creator, domainSep, typeHash = XGENERAL_TYPEHASH, xIdMax, ethos = null, minScore = 0 }) {
+export async function proverInputs({ secret, idSecret, attestation, signature, creator, domainSep, typeHash = XGENERAL_TYPEHASH, xIdMax, ethos = null, minScore = 0, burned = BURN_EMPTY_WITNESS }) {
   const a = attestation;
   if (a.substring !== bondSubstring(secret)) throw new Error("attested substring does not match this secret");
   if (a.xHandle !== a.xHandle.toLowerCase()) throw new Error("handle must be lowercase");
@@ -191,6 +205,11 @@ export async function proverInputs({ secret, idSecret, attestation, signature, c
     `oracle_pub_y = ${arr(pk.slice(32, 64))}`,
     `id_secret = ${arr(hexToBytes(idSecret))}`,
     ...eLines,
+    `b_low_value = "${BigInt(burned.lowValue)}"`,
+    `b_low_next_index = "${BigInt(burned.lowNextIndex)}"`,
+    `b_low_next_value = "${BigInt(burned.lowNextValue)}"`,
+    `b_low_index = "${burned.lowIndex}"`,
+    `b_path = [${burned.path.map((x) => `"${BigInt(x)}"`).join(", ")}]`,
     `commitment = "${commitment}"`,
     `creator = "${BigInt(getAddress(creator))}"`,
     `domain_hi = "${dHi}"`,
@@ -204,9 +223,10 @@ export async function proverInputs({ secret, idSecret, attestation, signature, c
     `min_score = "${e ? BigInt(minScore) : 0n}"`,
     `ethos_attestor = "${e ? e.attestor : 0n}"`,
     `ethos_timestamp = "${e ? e.timestamp : 0n}"`,
+    `burned_root = "${BigInt(burned.root)}"`,
   ].join("\n") + "\n";
   const ethosOut = e ? { minScore: Number(minScore), attestor: getAddress(toHex(e.attestor, { size: 20 })), timestamp: e.timestamp.toString() } : null;
-  return { toml, commitment, repId, ethos: ethosOut, oracleAddr: getAddress(toHex(oracleAddr, { size: 20 })), digest };
+  return { toml, commitment, repId, ethos: ethosOut, burnedRoot: toHex(BigInt(burned.root), { size: 32 }), oracleAddr: getAddress(toHex(oracleAddr, { size: 20 })), digest };
 }
 
 /** Approximate account-creation time for an X numeric user ID (snowflake IDs, used since 2013-2016). */

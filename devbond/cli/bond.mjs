@@ -27,6 +27,7 @@ import {
 import { recoverAddress } from "viem";
 
 const X_VERIFIER = "0x236C4AF8e0674fB22a139DDE4C2A518CBA819932"; // BSC Testnet
+const FACTORY = process.env.BOND_FACTORY || "0x4B0B856Bd7EAd20945d9C22Fd5a0F7776b271E45"; // see devbond/DEPLOYMENTS.md
 const ORACLE_API = "https://verifyx.taxed.fun/prove";
 const RPC = process.env.BSC_TESTNET_RPC_URL || "https://data-seed-prebsc-1-s1.bnbchain.org:8545";
 const CIRCUIT = new URL("../circuits/sealed_bond/", import.meta.url).pathname;
@@ -35,6 +36,11 @@ const flag = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] 
 const read = (f) => JSON.parse(readFileSync(f, "utf8"));
 
 const client = () => createPublicClient({ chain: bscTestnet, transport: http(RPC) });
+const burnAbi = parseAbi([
+  "function burnList() view returns (address)",
+  "function findLow(uint128 xId) view returns (uint32 index, bool listed)",
+  "function witness(uint128 xId) view returns (bool listed, uint32 lowIndex, (uint128 value, uint32 nextIndex, uint128 nextValue) low, uint256[10] path, uint256 currentRoot)",
+]);
 const abi = parseAbi([
   "function oracleKey() view returns (address)",
   "function eip712Domain() view returns (bytes1 fields, string name, string version, uint256 chainId, address verifyingContract, bytes32 salt, uint256[] extensions)",
@@ -100,20 +106,28 @@ if (cmd === "secret") {
   const ethos = ethosFile ? read(ethosFile) : null;
   const minScore = Number(flag("--min-score", "0"));
   if (ethos && !(minScore >= 1 && minScore <= 2800)) throw new Error("--min-score 1..2800 is needed with --ethos");
-  const r = await proverInputs({ secret, idSecret, ethos, minScore, attestation: att, signature: a.signature, creator, domainSep: d, xIdMax });
+  // the burned list: the proof shows this account is not on it (a burned account can't start a fresh record)
+  const factory = flag("--factory", FACTORY);
+  const bl = await client().readContract({ address: factory, abi: burnAbi, functionName: "burnList" });
+  const [listed, lowIndex, low, path, root] = await client().readContract({ address: bl, abi: burnAbi, functionName: "witness", args: [att.xId] });
+  if (listed) throw new Error("this X account broke a bond before: it is on the burned list and can't bond again");
+  const burned = { lowValue: low.value, lowNextIndex: BigInt(low.nextIndex), lowNextValue: low.nextValue, lowIndex: Number(lowIndex), path: path.map((x) => toHex(x, { size: 32 })), root: toHex(root, { size: 32 }) };
+  const r = await proverInputs({ secret, idSecret, ethos, minScore, burned, attestation: att, signature: a.signature, creator, domainSep: d, xIdMax });
   writeFileSync(CIRCUIT + "Prover.toml", r.toml);
   const nargo = process.env.NARGO || "nargo", bb = process.env.BB || "bb";
   execFileSync(nargo, ["execute"], { cwd: CIRCUIT, stdio: "inherit" });
   execFileSync(bb, ["prove", "-b", "target/sealed_bond.json", "-w", "target/sealed_bond.gz", "-o", "target/proof", "--write_vk", "-t", "evm"], { cwd: CIRCUIT, stdio: "inherit" });
   const proof = toHex(readFileSync(CIRCUIT + "target/proof/proof"));
-  const out = { creator, commitment: toHex(r.commitment, { size: 32 }), repId: toHex(r.repId, { size: 32 }), ethosMinScore: r.ethos?.minScore ?? 0, ethosTimestamp: r.ethos?.timestamp ?? "0", xIdMax: xIdMax.toString(), accountBefore: before.toISOString(), domain: d, oracle: r.oracleAddr, proof };
+  const out = { creator, commitment: toHex(r.commitment, { size: 32 }), repId: toHex(r.repId, { size: 32 }), ethosMinScore: r.ethos?.minScore ?? 0, ethosTimestamp: r.ethos?.timestamp ?? "0", burnedRoot: r.burnedRoot, xIdMax: xIdMax.toString(), accountBefore: before.toISOString(), domain: d, oracle: r.oracleAddr, proof };
   writeFileSync("bond-proof.json", JSON.stringify(out, null, 2));
   console.log(`Saved bond-proof.json. Paste it into the Sealed Bond app to post the bond (creator ${creator}).`);
 } else if (cmd === "exit-args") {
   const { secret } = read("bond-secret.json");
   const a = read("attestation.json");
   console.log("WARNING: calling earlyExit with these publishes your X account on-chain for good.\n");
-  console.log(JSON.stringify({ proof: { tweetId: a.tweetId, xHandle: a.xHandle, xId: a.xId, substring: a.substring }, signature: a.signature, secret }, null, 2));
+  const bl = await client().readContract({ address: flag("--factory", FACTORY), abi: burnAbi, functionName: "burnList" });
+  const [burnLowIndex] = await client().readContract({ address: bl, abi: burnAbi, functionName: "findLow", args: [BigInt(a.xId)] });
+  console.log(JSON.stringify({ proof: { tweetId: a.tweetId, xHandle: a.xHandle, xId: a.xId, substring: a.substring }, signature: a.signature, secret, burnLowIndex }, null, 2));
 } else {
   console.log(readFileSync(new URL(import.meta.url)).toString().split("\n").slice(1, 12).join("\n"));
 }

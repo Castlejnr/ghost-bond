@@ -5,6 +5,8 @@ import {Test} from "forge-std/Test.sol";
 import {stdJson} from "forge-std/StdJson.sol";
 import {SealedBondLauncher, BondConfig} from "src/devbond/SealedBondLauncher.sol";
 import {SealedBondLauncherFactory} from "src/devbond/SealedBondLauncherFactory.sol";
+import {SealedBondBurnList} from "src/devbond/SealedBondBurnList.sol";
+import {Poseidon2Hasher} from "src/devbond/Poseidon2Hasher.sol";
 import {IXGeneralVerifier} from "src/devbond/interfaces/IBondInterfaces.sol";
 import {MockPortal, MockXVerifier, MockBondVerifier, MockTrigger, MockVault} from "test/devbond/mocks/Mocks.sol";
 import {IPortalTypes} from "src/flap/IPortal.sol";
@@ -26,6 +28,9 @@ contract SealedBondLauncherTest is Test {
     MockBondVerifier zk;
     MockTrigger trig;
     SealedBondLauncherFactory factory;
+    SealedBondBurnList burnList;
+    Poseidon2Hasher hasher;
+    uint256 burnedRootVec;
 
     address creator; // from the vector: the commitment binds this address
     address alice = address(0xA11CE);
@@ -53,6 +58,8 @@ contract SealedBondLauncherTest is Test {
         ethosAttestor = j.readAddress(".ethosAttestor");
         ethosMin = uint16(j.readUint(".ethosMinScore"));
         ethosTs = uint64(vm.parseUint(j.readString(".ethosTimestamp")));
+        burnedRootVec = uint256(j.readBytes32(".burnedRoot"));
+        hasher = new Poseidon2Hasher();
         att = IXGeneralVerifier.XGeneralProof({
             tweetId: uint128(vm.parseUint(j.readString(".attestation.tweetId"))),
             xHandle: j.readString(".attestation.xHandle"),
@@ -75,8 +82,9 @@ contract SealedBondLauncherTest is Test {
         vm.deal(bob, 10 ether);
     }
 
-    function _factory(address ghost, address trigger_) internal returns (SealedBondLauncherFactory) {
-        return new SealedBondLauncherFactory(
+    function _factory(address ghost, address trigger_) internal returns (SealedBondLauncherFactory f) {
+        burnList = new SealedBondBurnList(address(hasher));
+        f = new SealedBondLauncherFactory(
             SealedBondLauncherFactory.Deps({
                 hub: address(portal),
                 guardian: GUARDIAN,
@@ -86,9 +94,11 @@ contract SealedBondLauncherTest is Test {
                 attestTypeHash: TYPEHASH,
                 ghostVaultFactory: ghost,
                 triggerService: trigger_,
-                ethosAttestor: ethosAttestor
+                ethosAttestor: ethosAttestor,
+                burnList: address(burnList)
             })
         );
+        burnList.bind(address(f));
     }
 
     function _cfg(bytes32 salt) internal pure returns (BondConfig memory c) {
@@ -112,6 +122,7 @@ contract SealedBondLauncherTest is Test {
         c.commitment = commitment;
         c.xIdMax = xIdMax;
         c.repId = repId;
+        c.burnedRoot = burnList.root();
     }
 
     function _newLauncher(SealedBondLauncherFactory f, bytes32 salt, uint256 stake) internal returns (SealedBondLauncher l) {
@@ -123,7 +134,7 @@ contract SealedBondLauncherTest is Test {
     }
 
     function _expect(uint256 c, uint256 max) internal {
-        bytes32[] memory pi = new bytes32[](13);
+        bytes32[] memory pi = new bytes32[](14);
         bytes32 d = MockXVerifier(XVERIFIER).domainSeparator();
         pi[0] = bytes32(c);
         pi[1] = bytes32(uint256(uint160(creator)));
@@ -134,11 +145,12 @@ contract SealedBondLauncherTest is Test {
         pi[6] = bytes32(uint256(uint160(MockXVerifier(XVERIFIER).oracleKey())));
         pi[7] = bytes32(max);
         pi[8] = bytes32(repId);
+        pi[13] = bytes32(burnList.root());
         zk.setExpected(pi);
     }
 
     function _expectEthos(uint16 minScore, uint64 ts) internal {
-        bytes32[] memory pi = new bytes32[](13);
+        bytes32[] memory pi = new bytes32[](14);
         bytes32 d = MockXVerifier(XVERIFIER).domainSeparator();
         pi[0] = bytes32(commitment);
         pi[1] = bytes32(uint256(uint160(creator)));
@@ -153,6 +165,7 @@ contract SealedBondLauncherTest is Test {
         pi[10] = bytes32(uint256(minScore));
         pi[11] = bytes32(uint256(uint160(ethosAttestor)));
         pi[12] = bytes32(uint256(ts));
+        pi[13] = bytes32(burnList.root());
         zk.setExpected(pi);
     }
 
@@ -172,7 +185,9 @@ contract SealedBondLauncherTest is Test {
 
     function _exit(SealedBondLauncher l, string memory handle, bytes32 sec) internal {
         (bytes32 r, bytes32 s_, uint8 v) = _split(sig);
-        l.earlyExit(att.tweetId, handle, att.xId, v, r, s_, sec);
+        // every exit here runs against an empty burned list, so the low leaf is the sentinel at index 0
+        // (no external call here: tests put vm.expectRevert right before _exit)
+        l.earlyExit(att.tweetId, handle, att.xId, v, r, s_, sec, 0);
     }
 
     function _split(bytes memory sg) internal pure returns (bytes32 r, bytes32 s_, uint8 v) {
@@ -636,6 +651,60 @@ contract SealedBondLauncherTest is Test {
         vm.expectRevert(abi.encodeWithSelector(SealedBondLauncherFactory.OutOfRange.selector, "ethosMinScore"));
         portal.newLauncher{value: fee}(address(factory), abi.encode(c));
         vm.stopPrank();
+    }
+
+    // ── burned list ─────────────────────────────────────────────────────────
+
+    function test_burnList_emptyRootMatchesCircuit() public view {
+        // Poseidon2 on-chain (vendored Yul) and in the circuit agree
+        assertEq(burnList.root(), burnedRootVec);
+        assertTrue(burnList.isKnownRoot(burnedRootVec));
+    }
+
+    function test_burnList_brokenBondBurnsAccount_andBlocksAFreshRecord() public {
+        SealedBondLauncher l = _launched(0);
+        uint256 rootBefore = burnList.root();
+        vm.startPrank(creator);
+        _exit(l, att.xHandle, secret);
+        vm.stopPrank();
+        (, bool listed) = burnList.findLow(att.xId);
+        assertTrue(listed, "revealed account is on the burned list");
+        assertTrue(burnList.root() != rootBefore);
+        assertEq(burnList.count(), 2);
+        // a proof made before the burn (old root) is still accepted for a while; a made-up root is not
+        assertTrue(burnList.isKnownRoot(rootBefore));
+        BondConfig memory c = _cfgBond(keccak256("b2"));
+        c.burnedRoot = 12345;
+        uint256 fee = factory.quoteCreationFee();
+        vm.startPrank(creator);
+        vm.expectRevert(SealedBondLauncher.UnknownBurnedRoot.selector);
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        vm.stopPrank();
+        // the non-membership witness for the burned account no longer exists: its low leaf is itself
+        (bool l2, uint32 lowIndex,,,) = burnList.witness(att.xId);
+        assertTrue(l2);
+        assertEq(lowIndex, 1);
+    }
+
+    function test_burnList_sortedInsertsAndAccess() public {
+        vm.expectRevert(SealedBondBurnList.NotFactory.selector);
+        burnList.burn(5, 0);
+        vm.startPrank(address(factory));
+        burnList.burn(500, 0);
+        burnList.burn(100, 0);
+        (uint32 low,) = burnList.findLow(300);
+        assertEq(low, 2); // 100
+        burnList.burn(300, low);
+        vm.expectRevert(SealedBondBurnList.BadLowLeaf.selector);
+        burnList.burn(200, 0); // 0 -> 100 skips past 200
+        assertFalse(burnList.burn(300, 3)); // already listed
+        vm.stopPrank();
+        (uint128 v0, uint32 n0, uint128 nv0) = burnList.leaves(0);
+        assertEq(v0, 0);
+        assertEq(nv0, 100);
+        assertEq(n0, 2);
+        vm.expectRevert(SealedBondBurnList.AlreadyBound.selector);
+        burnList.bind(address(this));
     }
 
     function test_description_under4KB() public {

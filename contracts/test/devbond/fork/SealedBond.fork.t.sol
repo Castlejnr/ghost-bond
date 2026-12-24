@@ -8,6 +8,8 @@ import {DevBondForkBase} from "test/devbond/fork/ForkBase.sol";
 import {DevBondForkAddresses} from "test/devbond/fork/ForkAddresses.sol";
 import {SealedBondLauncher, BondConfig} from "src/devbond/SealedBondLauncher.sol";
 import {SealedBondLauncherFactory} from "src/devbond/SealedBondLauncherFactory.sol";
+import {SealedBondBurnList} from "src/devbond/SealedBondBurnList.sol";
+import {Poseidon2Hasher} from "src/devbond/Poseidon2Hasher.sol";
 import {MockXVerifier, MockBondVerifier} from "test/devbond/mocks/Mocks.sol";
 import {GhostDividendsPoolFactory} from "src/GhostDividendsPoolLaunch.sol";
 
@@ -28,6 +30,7 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
     uint256 commitment;
     uint256 xIdMax;
     uint256 repId;
+    SealedBondBurnList burnList;
     string handle;
     uint128 tweetId;
     uint128 xId;
@@ -59,7 +62,8 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
 
         zk = new MockBondVerifier();
         bytes32 d = MockXVerifier(XVERIFIER).domainSeparator();
-        bytes32[] memory pi = new bytes32[](13);
+        burnList = new SealedBondBurnList(address(new Poseidon2Hasher()));
+        bytes32[] memory pi = new bytes32[](14);
         pi[0] = bytes32(commitment);
         pi[1] = bytes32(uint256(uint160(dev)));
         pi[2] = bytes32(uint256(d) >> 128);
@@ -69,6 +73,7 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
         pi[6] = bytes32(uint256(uint160(MockXVerifier(XVERIFIER).oracleKey())));
         pi[7] = bytes32(xIdMax);
         pi[8] = bytes32(repId);
+        pi[13] = bytes32(burnList.root());
         zk.setExpected(pi);
 
         factory = new SealedBondLauncherFactory(
@@ -81,9 +86,11 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
                 attestTypeHash: TYPEHASH,
                 ghostVaultFactory: ghost,
                 triggerService: withTrigger && TRIGGER_TESTNET.code.length > 0 ? TRIGGER_TESTNET : address(0),
-                ethosAttestor: address(0)
+                ethosAttestor: address(0),
+                burnList: address(burnList)
             })
         );
+        burnList.bind(address(factory));
         _openLauncherFactory(address(factory));
         _unpause();
         vm.deal(dev, 5 ether);
@@ -104,6 +111,7 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
         c.commitment = commitment;
         c.xIdMax = xIdMax;
         c.repId = repId;
+        c.burnedRoot = burnList.root();
         c.proof = "ok";
     }
 
@@ -141,7 +149,7 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
         (bytes32 r, bytes32 s_, uint8 v) = _split(sig);
         uint256 vaultBefore = l.vault().balance;
         vm.startPrank(dev);
-        l.earlyExit(tweetId, handle, xId, v, r, s_, secret);
+        l.earlyExit(tweetId, handle, xId, v, r, s_, secret, 0);
         vm.stopPrank();
         assertEq(uint256(l.phase()), 3, "broken");
         assertEq(l.revealedHandle(), handle, "handle on-chain");
@@ -201,7 +209,7 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
         uint256 v1 = vault.balance;
         (bytes32 r, bytes32 s_, uint8 v) = _split(sig);
         vm.startPrank(dev);
-        l.earlyExit(tweetId, handle, xId, v, r, s_, secret);
+        l.earlyExit(tweetId, handle, xId, v, r, s_, secret, 0);
         vm.stopPrank();
         assertEq(vault.balance - v1, 0.9 ether, "forfeited stake and vouch paid to holders' vault");
         assertEq(factory.tierOf(repId), factory.TIER_BURNED(), "track record: broke a bond");

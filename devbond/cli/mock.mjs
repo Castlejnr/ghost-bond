@@ -47,7 +47,7 @@ const vec = {
   oracle: oracle.address, verifier, creator, secret,
   attestation: { ...attestation, tweetId: attestation.tweetId.toString(), xId: attestation.xId.toString() },
   signature, domainSep: domainSeparator(domain), xIdMax: xIdMax.toString(), commitment: hex32(r.commitment),
-  idSecret, repId: hex32(r.repId),
+  idSecret, repId: hex32(r.repId), burnedRoot: r.burnedRoot,
   ethosAttestor: attestor.address, ethosMinScore: minScore, ethosTimestamp: String(ethosAtt.timestamp),
 };
 if (r.ethos.attestor !== attestor.address) throw new Error("attestor mismatch");

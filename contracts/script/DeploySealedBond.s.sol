@@ -2,6 +2,8 @@
 pragma solidity ^0.8.13;
 
 import {Script, console} from "forge-std/Script.sol";
+import {SealedBondBurnList} from "src/devbond/SealedBondBurnList.sol";
+import {Poseidon2Hasher} from "src/devbond/Poseidon2Hasher.sol";
 import {SealedBondLauncherFactory} from "src/devbond/SealedBondLauncherFactory.sol";
 import {BondVerifierLoader} from "script/devbond/BondVerifierLoader.sol";
 
@@ -43,6 +45,7 @@ contract DeploySealedBond is Script, BondVerifierLoader {
             keccak256(abi.encode(DOMAIN_TYPEHASH, keccak256(bytes(name)), keccak256(bytes(version)), chainId, vc));
         vm.startBroadcast();
         address verifier = _deployBondVerifier(false);
+        SealedBondBurnList burnList = new SealedBondBurnList(address(new Poseidon2Hasher()));
         SealedBondLauncherFactory factory = new SealedBondLauncherFactory(
             SealedBondLauncherFactory.Deps({
                 hub: HUB,
@@ -53,9 +56,11 @@ contract DeploySealedBond is Script, BondVerifierLoader {
                 attestTypeHash: TYPEHASH,
                 ghostVaultFactory: ghost,
                 triggerService: trigger,
-                ethosAttestor: vm.envOr("ETHOS_ATTESTOR", PRIMUS_ATTESTOR_TESTNET)
+                ethosAttestor: vm.envOr("ETHOS_ATTESTOR", PRIMUS_ATTESTOR_TESTNET),
+                burnList: address(burnList)
             })
         );
+        burnList.bind(address(factory));
         vm.stopBroadcast();
 
         console.log("BondHonkVerifier:", verifier);
@@ -64,6 +69,8 @@ contract DeploySealedBond is Script, BondVerifierLoader {
         console.log("Ghost vault factory:", ghost);
         console.log("Trigger service:", trigger);
         console.log("Ethos attestor (Primus):", factory.ethosAttestor());
+        console.log("Burned list:", address(burnList));
+        console.log("Poseidon2 hasher:", address(burnList.hasher()));
         console.log("X Verifier oracle:", IEip5267(X_VERIFIER_TESTNET).oracleKey());
         console.logBytes32(domain);
     }
