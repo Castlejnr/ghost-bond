@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.13;
+
+import {LibClone} from "solady/utils/LibClone.sol";
+import {UpgradeableBeacon} from "solady/utils/UpgradeableBeacon.sol";
+import {LauncherFactoryBase} from "src/flap/LauncherFactoryBase.sol";
+import {LauncherDataSchema, FieldDescriptor} from "src/flap/IVaultSchemas.sol";
+import {SealedBondLauncher, BondConfig, ISealedBondFactoryConfig} from "./SealedBondLauncher.sol";
+import {IPortal} from "src/flap/IPortal.sol";
+import {IFlapTriggerServiceLite} from "./interfaces/IFlapTrigger.sol";
+
+/// @title SealedBondLauncherFactory
+/// @notice Launcher factory for `SealedBondLauncher` (Flap Pool Launch, spec lf-v1).
+///
+///         Fixed at construction (no owner, no setters):
+///           - bondVerifier:      UltraHonk verifier for circuits/sealed_bond;
+///           - xVerifier:         Flap's XGeneralVerifier (the oracle key is read live from it);
+///           - attestDomain/TypeHash: the X Verifier's EIP-712 domain separator and XGeneralProof typehash
+///                                on this chain, the public inputs every bond proof is checked against;
+///           - ghostVaultFactory: the Ghost Dividends Pool Launch vault factory put in the VAULT slot;
+///           - triggerService:    Flap's Trigger (zero = settle is manual only).
+///
+///         Upgrades: Guardian only, through the beacon.
+contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryConfig {
+    address public immutable hub;
+    address public immutable guardian;
+    address public immutable beacon;
+    address public immutable override bondVerifier;
+    address public immutable override xVerifier;
+    bytes32 public immutable override attestDomain;
+    bytes32 public immutable override attestTypeHash;
+    address public immutable override ghostVaultFactory;
+    address public immutable override triggerService;
+
+    uint256 public constant MIN_TARGET = 0.01 ether;
+    uint256 public constant MAX_TARGET = 10_000 ether;
+    uint256 public constant MAX_SALE_DURATION = 30 days;
+    uint16 public constant MIN_BOND_BPS = 100;
+    uint16 public constant MAX_BOND_BPS = 2000;
+    uint64 public constant MIN_LOCK = 1 hours; // short minimum so the testnet demo can show both endings
+    uint64 public constant MAX_LOCK = 730 days;
+    uint16 public constant MAX_SLASH_BPS = 5000;
+
+    error ZeroAddress();
+    error OutOfRange(string field);
+    error EmptyField();
+    error InvalidData();
+
+    event SealedBondLauncherCreated(address indexed launcher, address indexed creator, bytes32 launchSalt);
+    event FlapLauncherImplementationUpgraded(address implementation);
+
+    struct Deps {
+        address hub;
+        address guardian;
+        address bondVerifier;
+        address xVerifier;
+        bytes32 attestDomain;
+        bytes32 attestTypeHash;
+        address ghostVaultFactory;
+        address triggerService;
+    }
+
+    constructor(Deps memory d) {
+        if (d.hub == address(0) || d.guardian == address(0) || d.bondVerifier == address(0) || d.xVerifier == address(0))
+        {
+            revert ZeroAddress();
+        }
+        hub = d.hub;
+        guardian = d.guardian;
+        bondVerifier = d.bondVerifier;
+        xVerifier = d.xVerifier;
+        attestDomain = d.attestDomain;
+        attestTypeHash = d.attestTypeHash;
+        ghostVaultFactory = d.ghostVaultFactory;
+        triggerService = d.triggerService;
+        beacon = address(new UpgradeableBeacon(address(this), address(new SealedBondLauncher())));
+    }
+
+    function _getHub() internal view override returns (address) {
+        return hub;
+    }
+
+    function _getGuardian() internal view override returns (address) {
+        return guardian;
+    }
+
+    function _newLauncher(address creator, bytes calldata data) internal override returns (address launcher) {
+        BondConfig memory c = abi.decode(data, (BondConfig));
+        if (keccak256(abi.encode(c)) != keccak256(data)) revert InvalidData();
+        if (bytes(c.name).length == 0 || bytes(c.symbol).length == 0 || c.salt == bytes32(0)) revert EmptyField();
+        if (bytes(c.name).length > 64 || bytes(c.symbol).length > 16) revert OutOfRange("name/symbol");
+        if (c.targetRaise < MIN_TARGET || c.targetRaise > MAX_TARGET) revert OutOfRange("targetRaise");
+        if (c.saleDuration == 0 || c.saleDuration > MAX_SALE_DURATION) revert OutOfRange("saleDuration");
+        if (c.bondBps < MIN_BOND_BPS || c.bondBps > MAX_BOND_BPS) revert OutOfRange("bondBps");
+        if (c.lockDuration < MIN_LOCK || c.lockDuration > MAX_LOCK) revert OutOfRange("lockDuration");
+        if (c.slashBps > MAX_SLASH_BPS) revert OutOfRange("slashBps");
+        if (ghostVaultFactory != address(0)) {
+            if (c.noteSize == 0) revert OutOfRange("noteSize");
+            if (c.epochLength < 600 || c.epochLength > 2_592_000) revert OutOfRange("epochLength");
+        }
+
+        launcher = LibClone.deployDeterministicERC1967BeaconProxy(beacon, c.salt);
+        SealedBondLauncher(payable(launcher)).initialize{value: msg.value}(hub, creator, c);
+        emit SealedBondLauncherCreated(launcher, creator, c.salt);
+    }
+
+    /// @notice Minimum `msg.value` for `Portal.newLauncher`: salt-lock fee + Trigger fee. Anything above it
+    ///         is the dev's BNB stake (returned when the bond is kept, sent to the vault when it is broken).
+    function quoteCreationFee() external view returns (uint256 fee) {
+        fee = IPortal(hub).SALT_LOCK_FEE();
+        if (triggerService != address(0)) {
+            try IFlapTriggerServiceLite(triggerService).getFee() returns (uint256 f) {
+                fee += f;
+            } catch {}
+        }
+    }
+
+    function upgradeVaultImplementation(address newImplementation) external override onlyGuardian {
+        UpgradeableBeacon(beacon).upgradeTo(newImplementation);
+        emit FlapLauncherImplementationUpgraded(newImplementation);
+    }
+
+    function beaconImplementation() external view returns (address) {
+        return UpgradeableBeacon(beacon).implementation();
+    }
+
+    function launcherDataSchema() external pure override returns (LauncherDataSchema memory schema) {
+        schema.description =
+            "Sealed Dev Bond launch: the dev bonds a sealed, Flap-verified X account with a zero-knowledge proof before the raise opens. The dev's token share is locked until the unlock date; taking it out early reveals the X account on-chain, gives part of it to backers and sends the dev's BNB stake to the Ghost Dividends vault. Backers fund the pool; if the target is missed, contributions are refunded.";
+        FieldDescriptor[] memory f = new FieldDescriptor[](14);
+        f[0] = FieldDescriptor("name", "string", "Token name", 0);
+        f[1] = FieldDescriptor("symbol", "string", "Token symbol", 0);
+        f[2] = FieldDescriptor("meta", "metadata", "Token details", 0);
+        f[3] = FieldDescriptor("salt", "bytes32", "Vanity-mined launch salt", 0);
+        f[4] = FieldDescriptor("targetRaise", "amount:BNB", "BNB raised from backers (seeds the pool)", 18);
+        f[5] = FieldDescriptor("saleDuration", "uint256", "Raise window in seconds, from the bond (max 30 days)", 0);
+        f[6] = FieldDescriptor("bondBps", "uint16", "Dev's bonded share of supply in bps (100-2000)", 0);
+        f[7] = FieldDescriptor("lockDuration", "uint64", "Lock after launch in seconds (1 hour to 730 days)", 0);
+        f[8] = FieldDescriptor("slashBps", "uint16", "Share of dev tokens to backers on early exit, bps (0-5000)", 0);
+        f[9] = FieldDescriptor("noteSize", "uint256", "Ghost Dividends: tokens per note", 18);
+        f[10] = FieldDescriptor("epochLength", "uint256", "Ghost Dividends: epoch length in seconds (600-2592000)", 0);
+        f[11] = FieldDescriptor("commitment", "uint256", "Sealed bond commitment (from bond-proof.json)", 0);
+        f[12] = FieldDescriptor("xIdMax", "uint256", "Account-age bound (from bond-proof.json)", 0);
+        f[13] = FieldDescriptor("proof", "bytes", "Zero-knowledge bond proof (from bond-proof.json)", 0);
+        schema.fields = f;
+    }
+}

@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {Vm} from "forge-std/Test.sol";
+import {stdJson} from "forge-std/StdJson.sol";
+import {IERC20} from "@openzeppelin/token/ERC20/IERC20.sol";
+import {DevBondForkBase} from "test/devbond/fork/ForkBase.sol";
+import {DevBondForkAddresses} from "test/devbond/fork/ForkAddresses.sol";
+import {SealedBondLauncher, BondConfig} from "src/devbond/SealedBondLauncher.sol";
+import {SealedBondLauncherFactory} from "src/devbond/SealedBondLauncherFactory.sol";
+import {MockXVerifier, MockBondVerifier} from "test/devbond/mocks/Mocks.sol";
+import {GhostDividendsPoolFactory} from "src/GhostDividendsPoolLaunch.sol";
+
+/// @notice The Sealed Dev Bond against the LIVE Pool Launch Portal on BNB Testnet (nothing of Flap's mocked
+///         except the X Verifier oracle key, which is swapped for the stand-in key that signed the test vector).
+///         Needs BSC_TESTNET_RPC_URL; skipped without it.
+contract SealedBondBSCTestForkTest is DevBondForkBase {
+    using stdJson for string;
+
+    address constant XVERIFIER = 0x236C4AF8e0674fB22a139DDE4C2A518CBA819932;
+    address constant TRIGGER_TESTNET = 0x560E9830926C9e0EB98a59c6b9902383Fc0D9Eb2;
+    bytes32 constant TYPEHASH = keccak256("XGeneralProof(uint128 tweetId,string xHandle,uint128 xId,string substring)");
+
+    SealedBondLauncherFactory factory;
+    MockBondVerifier zk;
+    address dev;
+    bytes32 secret;
+    uint256 commitment;
+    uint256 xIdMax;
+    string handle;
+    uint128 tweetId;
+    uint128 xId;
+    bytes sig;
+
+    function _addrs() internal pure override returns (DevBondForkAddresses.Addrs memory) {
+        return DevBondForkAddresses.bscTest();
+    }
+
+    function _setUpBond(bool withTrigger) internal {
+        _setUpBond(withTrigger, address(0));
+    }
+
+    function _setUpBond(bool withTrigger, address ghost) internal {
+        string memory j = vm.readFile("test/devbond/vectors/mock-attestation.json");
+        dev = j.readAddress(".creator");
+        secret = j.readBytes32(".secret");
+        commitment = uint256(j.readBytes32(".commitment"));
+        xIdMax = vm.parseUint(j.readString(".xIdMax"));
+        handle = j.readString(".attestation.xHandle");
+        tweetId = uint128(vm.parseUint(j.readString(".attestation.tweetId")));
+        xId = uint128(vm.parseUint(j.readString(".attestation.xId")));
+        sig = j.readBytes(".signature");
+
+        // The real X Verifier's oracle key cannot sign our vector, so stand in for it (same address, chain 97).
+        MockXVerifier xv = new MockXVerifier(j.readAddress(".oracle"));
+        vm.etch(XVERIFIER, address(xv).code);
+
+        zk = new MockBondVerifier();
+        bytes32 d = MockXVerifier(XVERIFIER).domainSeparator();
+        bytes32[] memory pi = new bytes32[](8);
+        pi[0] = bytes32(commitment);
+        pi[1] = bytes32(uint256(uint160(dev)));
+        pi[2] = bytes32(uint256(d) >> 128);
+        pi[3] = bytes32(uint256(d) & type(uint128).max);
+        pi[4] = bytes32(uint256(TYPEHASH) >> 128);
+        pi[5] = bytes32(uint256(TYPEHASH) & type(uint128).max);
+        pi[6] = bytes32(uint256(uint160(MockXVerifier(XVERIFIER).oracleKey())));
+        pi[7] = bytes32(xIdMax);
+        zk.setExpected(pi);
+
+        factory = new SealedBondLauncherFactory(
+            SealedBondLauncherFactory.Deps({
+                hub: portalAddr,
+                guardian: guardian,
+                bondVerifier: address(zk),
+                xVerifier: XVERIFIER,
+                attestDomain: d,
+                attestTypeHash: TYPEHASH,
+                ghostVaultFactory: ghost,
+                triggerService: withTrigger && TRIGGER_TESTNET.code.length > 0 ? TRIGGER_TESTNET : address(0)
+            })
+        );
+        _openLauncherFactory(address(factory));
+        _unpause();
+        vm.deal(dev, 5 ether);
+    }
+
+    function _config(bytes32 seed, uint256 target) internal returns (BondConfig memory c) {
+        c.name = "Sealed Bond Fork";
+        c.symbol = "SEALF";
+        c.meta = "bafkreig4y5nwb4izyilbbmiydumvkld446d4k7j4ohg3x3q2lfel3fo4yq";
+        c.salt = _mineSalt(seed);
+        c.targetRaise = target;
+        c.saleDuration = 1 days;
+        c.bondBps = 1000;
+        c.lockDuration = 7 days;
+        c.slashBps = 3000;
+        c.noteSize = 1000 ether;
+        c.epochLength = 1 days;
+        c.commitment = commitment;
+        c.xIdMax = xIdMax;
+        c.proof = "ok";
+    }
+
+    function _create(BondConfig memory c, uint256 stake) internal returns (SealedBondLauncher l) {
+        uint256 value = factory.quoteCreationFee() + stake;
+        vm.startPrank(dev);
+        l = SealedBondLauncher(payable(portal.newLauncher{value: value}(address(factory), abi.encode(c))));
+        vm.stopPrank();
+    }
+
+    function _fill(SealedBondLauncher l, uint256 target) internal {
+        vm.startPrank(alice);
+        l.contribute{value: target * 3 / 10}();
+        vm.stopPrank();
+        vm.startPrank(bob);
+        l.contribute{value: target - target * 3 / 10}();
+        vm.stopPrank();
+    }
+
+    function test_fork_brokenBond_revealOnRealPortal() public {
+        _setUpBond(false);
+        SealedBondLauncher l = _create(_config("sealed-broken", 10 ether), 0.5 ether);
+        assertEq(portal.getLauncher(address(l)).launcherFactory, address(factory), "Portal recorded the Launcher");
+        _fill(l, 10 ether);
+        assertEq(uint256(l.phase()), 1, "launched");
+        address token = l.token();
+        assertEq(uint16(uint160(token)), 0x7777, "vanity token");
+        assertEq(IERC20(token).balanceOf(address(l)), l.DISTRIBUTED_TOKEN(), "reserve held by the Launcher");
+
+        vm.startPrank(alice);
+        l.claim();
+        vm.stopPrank();
+        assertEq(IERC20(token).balanceOf(alice), l.backerPool() * 3 / 10, "alice 30% of backers' pool");
+
+        (bytes32 r, bytes32 s_, uint8 v) = _split(sig);
+        uint256 vaultBefore = l.vault().balance;
+        vm.startPrank(dev);
+        l.earlyExit(tweetId, handle, xId, v, r, s_, secret);
+        vm.stopPrank();
+        assertEq(uint256(l.phase()), 3, "broken");
+        assertEq(l.revealedHandle(), handle, "handle on-chain");
+        assertEq(IERC20(token).balanceOf(dev), l.bondTokens() * 7000 / 10_000, "dev got 70%");
+        // no vault slot in this fork run (tax burned), so the stake goes to backers in BNB
+        if (l.vault() == address(0)) assertEq(l.backerBnbPool(), 0.5 ether, "stake to backers");
+        else assertEq(l.vault().balance - vaultBefore, 0.5 ether, "stake to vault");
+
+        // real trading still works after the reveal
+        _generateTaxAndDispatch(token);
+    }
+
+    function test_fork_keptBond_neverRevealed() public {
+        _setUpBond(true);
+        SealedBondLauncher l = _create(_config("sealed-kept", 10 ether), 0.2 ether);
+        _fill(l, 10 ether);
+        vm.warp(l.unlockAt());
+        uint256 before = dev.balance;
+        l.settle();
+        assertEq(uint256(l.phase()), 2, "kept");
+        assertEq(IERC20(l.token()).balanceOf(dev), l.bondTokens(), "dev got every bonded token");
+        assertGe(dev.balance - before, 0.2 ether, "stake returned");
+        assertEq(bytes(l.revealedHandle()).length, 0, "never revealed");
+    }
+
+    /// @notice The whole entry on one token: Sealed Dev Bond Launcher + Ghost Dividends vault in the VAULT slot.
+    function test_fork_withGhostVault_taxAndForfeitReachTheVault() public {
+        GhostDividendsPoolFactory ghost = new GhostDividendsPoolFactory(address(0));
+        _setUpBond(false, address(ghost));
+        SealedBondLauncher l = _create(_config("sealed-ghost", 10 ether), 0.5 ether);
+        _fill(l, 10 ether);
+        (address vault, address vf) = portal.getLaunchVault(l.token());
+        assertEq(vf, address(ghost), "Ghost factory made the vault");
+        assertEq(l.vault(), vault, "launcher knows its vault");
+
+        uint256 v0 = vault.balance;
+        _generateTaxAndDispatch(l.token());
+        assertGt(vault.balance, v0, "tax reached the Ghost vault");
+
+        uint256 v1 = vault.balance;
+        (bytes32 r, bytes32 s_, uint8 v) = _split(sig);
+        vm.startPrank(dev);
+        l.earlyExit(tweetId, handle, xId, v, r, s_, secret);
+        vm.stopPrank();
+        assertEq(vault.balance - v1, 0.5 ether, "forfeited stake paid to holders' vault");
+        assertEq(l.backerBnbPool(), 0, "nothing stranded");
+    }
+
+    /// @notice Smallest raise the live Portal accepts for this supply split, to size the testnet demo.
+    function test_fork_minimumRaise() public {
+        _setUpBond(false);
+        uint256[6] memory targets = [uint256(0.05 ether), 0.1 ether, 0.3 ether, 1 ether, 3 ether, 10 ether];
+        for (uint256 i; i < targets.length; i++) {
+            uint256 snap = vm.snapshot();
+            SealedBondLauncher l = _create(_config(keccak256(abi.encode("min", i)), targets[i]), 0);
+            vm.deal(alice, targets[i] + 1 ether);
+            vm.startPrank(alice);
+            (bool ok,) = address(l).call{value: targets[i]}(abi.encodeWithSignature("contribute()"));
+            vm.stopPrank();
+            emit log_named_decimal_uint(ok ? "launch OK at raise (BNB)" : "launch refused at raise (BNB)", targets[i], 18);
+            vm.revertTo(snap);
+        }
+    }
+
+    function _split(bytes memory sg) internal pure returns (bytes32 r, bytes32 s_, uint8 v) {
+        assembly {
+            r := mload(add(sg, 32))
+            s_ := mload(add(sg, 64))
+            v := byte(0, mload(add(sg, 96)))
+        }
+    }
+}

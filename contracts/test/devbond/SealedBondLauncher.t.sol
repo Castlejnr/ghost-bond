@@ -1,0 +1,402 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.13;
+
+import {Test} from "forge-std/Test.sol";
+import {stdJson} from "forge-std/StdJson.sol";
+import {SealedBondLauncher, BondConfig} from "src/devbond/SealedBondLauncher.sol";
+import {SealedBondLauncherFactory} from "src/devbond/SealedBondLauncherFactory.sol";
+import {IXGeneralVerifier} from "src/devbond/interfaces/IBondInterfaces.sol";
+import {MockPortal, MockXVerifier, MockBondVerifier, MockTrigger, MockVault} from "test/devbond/mocks/Mocks.sol";
+import {IPortalTypes} from "src/flap/IPortal.sol";
+
+interface IERC20Lite {
+    function balanceOf(address) external view returns (uint256);
+}
+
+/// @notice Local scenarios against a Portal stand-in. The attestation is a real EIP-712 signature made by
+///         cli/mock.mjs with a local stand-in oracle key (not Flap's), so `earlyExit` is checked end to end.
+contract SealedBondLauncherTest is Test {
+    using stdJson for string;
+
+    address constant XVERIFIER = 0x236C4AF8e0674fB22a139DDE4C2A518CBA819932;
+    address constant GUARDIAN = address(0xC0FFEE);
+    bytes32 constant TYPEHASH = keccak256("XGeneralProof(uint128 tweetId,string xHandle,uint128 xId,string substring)");
+
+    MockPortal portal;
+    MockBondVerifier zk;
+    MockTrigger trig;
+    SealedBondLauncherFactory factory;
+
+    address creator; // from the vector: the commitment binds this address
+    address alice = address(0xA11CE);
+    address bob = address(0xB0B);
+
+    bytes32 secret;
+    uint256 commitment;
+    uint256 xIdMax;
+    IXGeneralVerifier.XGeneralProof att;
+    bytes sig;
+
+    function setUp() public {
+        vm.chainId(97);
+        vm.warp(1_798_000_000); // Dec 2026
+        string memory j = vm.readFile("test/devbond/vectors/mock-attestation.json");
+        creator = j.readAddress(".creator");
+        secret = j.readBytes32(".secret");
+        commitment = uint256(j.readBytes32(".commitment"));
+        xIdMax = vm.parseUint(j.readString(".xIdMax"));
+        att = IXGeneralVerifier.XGeneralProof({
+            tweetId: uint128(vm.parseUint(j.readString(".attestation.tweetId"))),
+            xHandle: j.readString(".attestation.xHandle"),
+            xId: uint128(vm.parseUint(j.readString(".attestation.xId"))),
+            substring: j.readString(".attestation.substring")
+        });
+        sig = j.readBytes(".signature");
+
+        MockXVerifier xv = new MockXVerifier(j.readAddress(".oracle"));
+        vm.etch(XVERIFIER, address(xv).code);
+        assertEq(MockXVerifier(XVERIFIER).domainSeparator(), j.readBytes32(".domainSep"), "domain");
+
+        portal = new MockPortal();
+        zk = new MockBondVerifier();
+        trig = new MockTrigger();
+        factory = _factory(address(0xBEEF), address(trig));
+
+        vm.deal(creator, 10 ether);
+        vm.deal(alice, 10 ether);
+        vm.deal(bob, 10 ether);
+    }
+
+    function _factory(address ghost, address trigger_) internal returns (SealedBondLauncherFactory) {
+        return new SealedBondLauncherFactory(
+            SealedBondLauncherFactory.Deps({
+                hub: address(portal),
+                guardian: GUARDIAN,
+                bondVerifier: address(zk),
+                xVerifier: XVERIFIER,
+                attestDomain: MockXVerifier(XVERIFIER).domainSeparator(),
+                attestTypeHash: TYPEHASH,
+                ghostVaultFactory: ghost,
+                triggerService: trigger_
+            })
+        );
+    }
+
+    function _cfg(bytes32 salt) internal pure returns (BondConfig memory c) {
+        c.name = "Sealed Test";
+        c.symbol = "SEAL";
+        c.meta = "bafytestmeta";
+        c.salt = salt;
+        c.targetRaise = 2 ether;
+        c.saleDuration = 3 days;
+        c.bondBps = 1000; // 10%
+        c.lockDuration = 30 days;
+        c.slashBps = 3000; // 30%
+        c.noteSize = 1000 ether;
+        c.epochLength = 1 days;
+        c.commitment = 0; // filled by _cfgBond
+        c.proof = "ok";
+    }
+
+    function _cfgBond(bytes32 salt) internal view returns (BondConfig memory c) {
+        c = _cfg(salt);
+        c.commitment = commitment;
+        c.xIdMax = xIdMax;
+    }
+
+    function _newLauncher(SealedBondLauncherFactory f, bytes32 salt, uint256 stake) internal returns (SealedBondLauncher l) {
+        _expect(commitment, xIdMax);
+        uint256 value = f.quoteCreationFee() + stake;
+        vm.startPrank(creator);
+        l = SealedBondLauncher(payable(portal.newLauncher{value: value}(address(f), abi.encode(_cfgBond(salt)))));
+        vm.stopPrank();
+    }
+
+    function _expect(uint256 c, uint256 max) internal {
+        bytes32[] memory pi = new bytes32[](8);
+        bytes32 d = MockXVerifier(XVERIFIER).domainSeparator();
+        pi[0] = bytes32(c);
+        pi[1] = bytes32(uint256(uint160(creator)));
+        pi[2] = bytes32(uint256(d) >> 128);
+        pi[3] = bytes32(uint256(d) & type(uint128).max);
+        pi[4] = bytes32(uint256(TYPEHASH) >> 128);
+        pi[5] = bytes32(uint256(TYPEHASH) & type(uint128).max);
+        pi[6] = bytes32(uint256(uint160(MockXVerifier(XVERIFIER).oracleKey())));
+        pi[7] = bytes32(max);
+        zk.setExpected(pi);
+    }
+
+    function _bonded(uint256 stake) internal returns (SealedBondLauncher l) {
+        l = _newLauncher(factory, keccak256("s1"), stake);
+    }
+
+    function _launched(uint256 stake) internal returns (SealedBondLauncher l) {
+        l = _bonded(stake);
+        vm.startPrank(alice);
+        l.contribute{value: 1.5 ether}();
+        vm.stopPrank();
+        vm.startPrank(bob);
+        l.contribute{value: 0.5 ether}();
+        vm.stopPrank();
+    }
+
+    function _exit(SealedBondLauncher l, string memory handle, bytes32 sec) internal {
+        (bytes32 r, bytes32 s_, uint8 v) = _split(sig);
+        l.earlyExit(att.tweetId, handle, att.xId, v, r, s_, sec);
+    }
+
+    function _split(bytes memory sg) internal pure returns (bytes32 r, bytes32 s_, uint8 v) {
+        assembly {
+            r := mload(add(sg, 32))
+            s_ := mload(add(sg, 64))
+            v := byte(0, mload(add(sg, 96)))
+        }
+    }
+
+    // ── creation ────────────────────────────────────────────────────────────
+
+    function test_create_checksBondAndLocksSalt() public {
+        SealedBondLauncher l = _newLauncher(factory, keccak256("s1"), 0.5 ether);
+        assertEq(portal.saltLocker(keccak256("s1")), address(l));
+        assertEq(l.creator(), creator);
+        assertEq(uint256(l.phase()), 0);
+        assertEq(l.stake(), 0.5 ether);
+        assertEq(l.commitment(), commitment);
+        assertEq(l.saleDeadline(), block.timestamp + 3 days);
+
+        uint256 fee = factory.quoteCreationFee();
+        BondConfig memory c = _cfgBond(keccak256("s2"));
+        vm.startPrank(creator);
+        c.bondBps = 5000;
+        vm.expectRevert(abi.encodeWithSelector(SealedBondLauncherFactory.OutOfRange.selector, "bondBps"));
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        c.bondBps = 1000;
+        c.slashBps = 9000;
+        vm.expectRevert(abi.encodeWithSelector(SealedBondLauncherFactory.OutOfRange.selector, "slashBps"));
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        c.slashBps = 3000;
+        // no valid bond, no Launcher
+        c.proof = "bad";
+        vm.expectRevert(SealedBondLauncher.BadBondProof.selector);
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        c.proof = "ok";
+        c.commitment = commitment + 1;
+        vm.expectRevert(SealedBondLauncher.BadBondProof.selector);
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        c.commitment = commitment;
+        // fees must be covered
+        vm.expectRevert(SealedBondLauncher.InvalidConfig.selector);
+        portal.newLauncher{value: fee - 1}(address(factory), abi.encode(c));
+        vm.stopPrank();
+
+        // someone else cannot reuse this dev's proof: the creator is a public input
+        vm.deal(alice, 1 ether);
+        vm.startPrank(alice);
+        vm.expectRevert(SealedBondLauncher.BadBondProof.selector);
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        vm.stopPrank();
+    }
+
+    function test_create_accountTooNew() public {
+        // an account-age bound newer than 30 days is refused
+        SealedBondLauncher l = _newLauncher(factory, keccak256("s1"), 0);
+        uint256 tooNew = l.maxXIdForMinAge() + 1;
+        BondConfig memory c = _cfgBond(keccak256("s3"));
+        c.xIdMax = tooNew;
+        _expect(commitment, tooNew);
+        uint256 fee = factory.quoteCreationFee();
+        vm.startPrank(creator);
+        vm.expectRevert(SealedBondLauncher.AccountTooNew.selector);
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        vm.stopPrank();
+    }
+
+    function test_factory_onlyHub() public {
+        vm.expectRevert();
+        factory.newLauncher(creator, abi.encode(_cfg(keccak256("x"))));
+    }
+
+    function test_factory_guardianUpgradeOnly() public {
+        address impl = address(new SealedBondLauncher());
+        vm.expectRevert();
+        factory.upgradeVaultImplementation(impl);
+        vm.startPrank(GUARDIAN);
+        factory.upgradeVaultImplementation(impl);
+        vm.stopPrank();
+        assertEq(factory.beaconImplementation(), impl);
+    }
+
+    // ── bond ────────────────────────────────────────────────────────────────
+
+    function test_bondSubstring_matchesCli() public {
+        SealedBondLauncher l = _newLauncher(factory, keccak256("s1"), 0);
+        assertEq(l.bondSubstring(secret), att.substring);
+        assertEq(l.commitmentOf(secret, att.xId, creator), commitment);
+    }
+
+    // ── launch ──────────────────────────────────────────────────────────────
+
+    function test_launch_splitsSupplyAndSchedulesTrigger() public {
+        SealedBondLauncher l = _launched(1 ether);
+        assertEq(uint256(l.phase()), 1);
+        address token = l.token();
+        assertEq(IERC20Lite(token).balanceOf(address(l)), l.DISTRIBUTED_TOKEN());
+        assertEq(l.bondTokens(), 100_000 ether);
+        assertEq(l.backerPool(), 400_000 ether);
+        assertEq(l.unlockAt(), block.timestamp + 30 days);
+        assertEq(l.triggerRequestId(), 1);
+        assertEq(trig.after_(1), l.unlockAt());
+        // tax: everything to the Ghost vault factory's VAULT slot
+        assertEq(portal.lastFeeType(), uint8(IPortalTypes.FeeSlotType.VAULT));
+        assertEq(portal.lastFeeBps(), 10_000);
+        IPortalTypes.FeeConfigVault memory fv = abi.decode(portal.lastFeeConfig(), (IPortalTypes.FeeConfigVault));
+        assertEq(fv.vaultFactory, address(0xBEEF));
+        assertEq(fv.vaultData.length, 64);
+        (uint256 ns, uint256 el) = abi.decode(fv.vaultData, (uint256, uint256));
+        assertEq(ns, 1000 ether);
+        assertEq(el, 1 days);
+    }
+
+    function test_backersClaimProRata() public {
+        SealedBondLauncher l = _launched(0);
+        vm.startPrank(alice);
+        l.claim();
+        vm.stopPrank();
+        assertEq(IERC20Lite(l.token()).balanceOf(alice), 300_000 ether);
+        vm.startPrank(alice);
+        vm.expectRevert(SealedBondLauncher.NothingToClaim.selector);
+        l.claim();
+        vm.stopPrank();
+    }
+
+    function test_targetExceededAndDeadline() public {
+        SealedBondLauncher l = _bonded(0);
+        vm.startPrank(alice);
+        vm.expectRevert(SealedBondLauncher.TargetExceeded.selector);
+        l.contribute{value: 3 ether}();
+        vm.warp(block.timestamp + 3 days);
+        vm.expectRevert(SealedBondLauncher.SaleClosed.selector);
+        l.contribute{value: 1 ether}();
+        vm.stopPrank();
+    }
+
+    function test_failedRaise_refundsBackersAndStake() public {
+        SealedBondLauncher l = _bonded(1 ether);
+        vm.startPrank(alice);
+        l.contribute{value: 1 ether}();
+        vm.stopPrank();
+        vm.warp(block.timestamp + 3 days);
+        uint256 a0 = alice.balance;
+        vm.startPrank(alice);
+        l.refund();
+        vm.stopPrank();
+        assertEq(alice.balance - a0, 1 ether);
+        uint256 c0 = creator.balance;
+        vm.startPrank(creator);
+        l.refund();
+        vm.stopPrank();
+        assertEq(creator.balance - c0, 1 ether + trig.fee());
+        assertEq(uint256(l.phase()), 4);
+    }
+
+    // ── 4a. kept ────────────────────────────────────────────────────────────
+
+    function test_kept_viaTrigger_neverReveals() public {
+        SealedBondLauncher l = _launched(1 ether);
+        vm.expectRevert(SealedBondLauncher.TooEarly.selector);
+        l.settle();
+        vm.warp(l.unlockAt());
+        uint256 c0 = creator.balance;
+        trig.fire(1);
+        assertEq(uint256(l.phase()), 2);
+        assertEq(IERC20Lite(l.token()).balanceOf(creator), 100_000 ether);
+        assertEq(creator.balance - c0, 1 ether);
+        assertEq(bytes(l.revealedHandle()).length, 0);
+        // too late to exit early now
+        vm.startPrank(creator);
+        vm.expectRevert(abi.encodeWithSelector(SealedBondLauncher.WrongPhase.selector, SealedBondLauncher.Phase.KEPT));
+        _exit(l, att.xHandle, secret);
+        vm.stopPrank();
+    }
+
+    function test_trigger_onlyService() public {
+        SealedBondLauncher l = _launched(0);
+        vm.expectRevert(SealedBondLauncher.NotTrigger.selector);
+        l.trigger(1);
+    }
+
+    // ── 4b. broken ──────────────────────────────────────────────────────────
+
+    function test_earlyExit_revealsSlashesAndForfeitsStake() public {
+        SealedBondLauncher l = _launched(1 ether);
+        address vault = l.vault();
+        vm.startPrank(creator);
+        _exit(l, att.xHandle, secret);
+        vm.stopPrank();
+        assertEq(uint256(l.phase()), 3);
+        assertEq(l.revealedHandle(), "flapdev_test");
+        assertEq(l.revealedXId(), att.xId);
+        assertEq(IERC20Lite(l.token()).balanceOf(creator), 70_000 ether);
+        assertEq(l.backerPool(), 430_000 ether);
+        assertEq(MockVault(payable(vault)).received(), 1 ether);
+        assertTrue(l.isBroken());
+        // backers receive the slashed tokens pro rata
+        vm.startPrank(bob);
+        l.claim();
+        vm.stopPrank();
+        assertEq(IERC20Lite(l.token()).balanceOf(bob), 107_500 ether);
+    }
+
+    function test_earlyExit_rejectsWrongOpenings() public {
+        SealedBondLauncher l = _launched(0);
+        vm.startPrank(creator);
+        vm.expectRevert(SealedBondLauncher.WrongSecret.selector);
+        _exit(l, att.xHandle, bytes32(uint256(secret) ^ 1));
+
+        vm.expectRevert(SealedBondLauncher.BadAttestation.selector);
+        _exit(l, "someoneelse", secret);
+        vm.stopPrank();
+
+        vm.startPrank(alice);
+        vm.expectRevert(SealedBondLauncher.NotCreator.selector);
+        _exit(l, att.xHandle, secret);
+        vm.stopPrank();
+
+        vm.warp(l.unlockAt());
+        vm.startPrank(creator);
+        vm.expectRevert(SealedBondLauncher.TooLate.selector);
+        _exit(l, att.xHandle, secret);
+        vm.stopPrank();
+    }
+
+    function test_earlyExit_vaultRefusesStake_goesToBackers() public {
+        SealedBondLauncher l = _launched(1 ether);
+        vm.etch(l.vault(), hex"fe"); // vault that reverts on receive
+        vm.startPrank(creator);
+        _exit(l, att.xHandle, secret);
+        vm.stopPrank();
+        assertEq(l.backerBnbPool(), 1 ether);
+        uint256 a0 = alice.balance;
+        vm.startPrank(alice);
+        l.claim();
+        vm.stopPrank();
+        assertEq(alice.balance - a0, 0.75 ether);
+    }
+
+    function test_noTrigger_manualSettle() public {
+        SealedBondLauncherFactory f = _factory(address(0), address(0));
+        SealedBondLauncher l = _newLauncher(f, keccak256("s9"), 0);
+        vm.startPrank(alice);
+        l.contribute{value: 2 ether}();
+        vm.stopPrank();
+        assertEq(portal.lastFeeType(), uint8(IPortalTypes.FeeSlotType.DEFLATION));
+        vm.warp(l.unlockAt());
+        l.settle();
+        assertEq(uint256(l.phase()), 2);
+    }
+
+    function test_description_under4KB() public {
+        SealedBondLauncher l = _newLauncher(factory, keccak256("s1"), 0);
+        assertLt(bytes(l.description()).length, 4096);
+    }
+}

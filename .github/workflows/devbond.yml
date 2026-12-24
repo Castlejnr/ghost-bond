@@ -1,0 +1,122 @@
+name: Sealed Dev Bond
+
+# Real zero-knowledge proof + generated Solidity verifier, live BNB Testnet reads, and fork tests
+# against the live Pool Launch Portal. Nothing here broadcasts a transaction.
+on:
+  push:
+    paths: ["devbond/**", "contracts/src/devbond/**", "contracts/test/devbond/**", ".github/workflows/devbond.yml"]
+  workflow_dispatch:
+
+env:
+  NARGO_VERSION: v1.0.0-beta.26
+  BB_JS_VERSION: 5.3.0
+  BSC_TESTNET_RPC_URL: https://bsc-testnet-dataseed.bnbchain.org
+
+jobs:
+  zk:
+    name: Circuit, real proof, generated verifier
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install nargo and bb
+        run: |
+          mkdir -p "$HOME/zk"
+          curl -sSL "https://github.com/noir-lang/noir/releases/download/${NARGO_VERSION}/nargo-x86_64-unknown-linux-gnu.tar.gz" | tar xz -C "$HOME/zk"
+          (cd "$HOME/zk" && npm i --silent "@aztec/bb.js@${BB_JS_VERSION}" && cp node_modules/@aztec/bb.js/build/amd64-linux/bb ./bb && chmod +x bb)
+          echo "$HOME/zk" >> "$GITHUB_PATH"
+      - name: CLI deps
+        run: npm ci
+        working-directory: devbond/cli
+      - name: Build the test vector (stand-in oracle key)
+        run: node mock.mjs 0x236C4AF8e0674fB22a139DDE4C2A518CBA819932 0x1000000000000000000000000000000000000001 ../circuits/sealed_bond/Prover.toml ../../contracts/test/devbond/vectors/mock-attestation.json
+        working-directory: devbond/cli
+      - name: Compile, gate count, tamper checks
+        working-directory: devbond/circuits/sealed_bond
+        run: |
+          nargo compile
+          bb gates -b target/sealed_bond.json | tee -a "$GITHUB_STEP_SUMMARY"
+          (cd ../../cli && NARGO=nargo node test-circuit.mjs | tee -a "$GITHUB_STEP_SUMMARY")
+      - name: Prove and verify (UltraHonk, keccak, EVM target)
+        working-directory: devbond/circuits/sealed_bond
+        run: |
+          nargo execute
+          /usr/bin/time -v bb prove -b target/sealed_bond.json -w target/sealed_bond.gz -o target/proof --write_vk -t evm 2> prove-time.txt
+          grep -E "Elapsed|Maximum resident" prove-time.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          ls -la target/proof
+          bb verify -p target/proof/proof -k target/proof/vk -i target/proof/public_inputs -t evm
+          bb write_solidity_verifier -k target/proof/vk -o target/BondHonkVerifier.sol -t evm
+          mkdir -p ../../../contracts/src/devbond/generated ../../../contracts/test/devbond/vectors/generated
+          cp target/BondHonkVerifier.sol ../../../contracts/src/devbond/generated/BondHonkVerifier.sol
+          echo "0x$(xxd -p target/proof/proof | tr -d '\n')" > ../../../contracts/test/devbond/vectors/generated/proof.hex
+          echo "0x$(xxd -p target/proof/public_inputs | tr -d '\n')" > ../../../contracts/test/devbond/vectors/generated/public_inputs.hex
+          echo "proof bytes: $(stat -c %s target/proof/proof)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: foundry-rs/foundry-toolchain@v1
+      - name: Libraries
+        run: devbond/scripts/fetch-libs.sh
+      - name: Real proof against the generated verifier
+        working-directory: contracts
+        run: |
+          forge build --sizes --contracts src/devbond 2>&1 | grep -E "HonkVerifier|SealedBond" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          forge test --match-path "test/devbond/*.t.sol" -vv | tee test.log
+          grep -E "PASS|FAIL|SKIP|gas: create|runtime size" test.log >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sealed-bond-zk
+          path: |
+            contracts/src/devbond/generated/BondHonkVerifier.sol
+            contracts/test/devbond/vectors/generated/
+            contracts/test/devbond/vectors/mock-attestation.json
+            devbond/circuits/sealed_bond/target/proof/vk
+
+  chain:
+    name: Read Flap's X Verifier and Trigger on BNB Testnet
+    runs-on: ubuntu-latest
+    steps:
+      - uses: foundry-rs/foundry-toolchain@v1
+      - name: Read
+        run: |
+          XV=0x236C4AF8e0674fB22a139DDE4C2A518CBA819932
+          TRIG=0x560E9830926C9e0EB98a59c6b9902383Fc0D9Eb2
+          {
+            echo "chainId: $(cast chain-id --rpc-url $BSC_TESTNET_RPC_URL)"
+            echo "XVerifier code bytes: $(cast codesize $XV --rpc-url $BSC_TESTNET_RPC_URL)"
+            echo "oracleKey: $(cast call $XV 'oracleKey()(address)' --rpc-url $BSC_TESTNET_RPC_URL)"
+            echo "eip712Domain: $(cast call $XV 'eip712Domain()(bytes1,string,string,uint256,address,bytes32,uint256[])' --rpc-url $BSC_TESTNET_RPC_URL 2>&1 | tr '\n' ' ')"
+            echo "DOMAIN_SEPARATOR: $(cast call $XV 'DOMAIN_SEPARATOR()(bytes32)' --rpc-url $BSC_TESTNET_RPC_URL 2>&1 | tr '\n' ' ')"
+            echo "Trigger code bytes: $(cast codesize $TRIG --rpc-url $BSC_TESTNET_RPC_URL)"
+            echo "Trigger fee: $(cast call $TRIG 'getFee()(uint256)' --rpc-url $BSC_TESTNET_RPC_URL 2>&1)"
+            echo "Portal SALT_LOCK_FEE: $(cast call 0x000042108465206185A077Edc3F3fd2b49060000 'SALT_LOCK_FEE()(uint256)' --rpc-url $BSC_TESTNET_RPC_URL 2>&1)"
+            echo "Portal featureFlags (bit0 = paused): $(cast call 0x000042108465206185A077Edc3F3fd2b49060000 'featureFlags()(uint256)' --rpc-url $BSC_TESTNET_RPC_URL 2>&1)"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '--- XVerifier bytecode (for domain lookup) ---'
+          cast code $XV --rpc-url $BSC_TESTNET_RPC_URL > xverifier.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xverifier-bytecode
+          path: xverifier.bin
+
+  fork:
+    name: Fork tests against the live Pool Launch Portal
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: sdk
+      - uses: foundry-rs/foundry-toolchain@v1
+      - name: Libraries
+        run: devbond/scripts/fetch-libs.sh
+      - name: Fork tests
+        working-directory: contracts
+        run: |
+          forge test --match-path "test/devbond/fork/*.t.sol" -vv | tee fork.log
+          grep -E "PASS|FAIL|launch (OK|refused)" fork.log >> "$GITHUB_STEP_SUMMARY"

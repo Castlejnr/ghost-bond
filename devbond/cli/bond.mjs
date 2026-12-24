@@ -1,0 +1,103 @@
+#!/usr/bin/env node
+// Sealed Dev Bond: dev-side helper.
+//
+//   node bond.mjs secret                         new bond secret + the line to tweet
+//   node bond.mjs attest <tweetId>               ask Flap's X Verifier oracle to attest that tweet (chain 97)
+//   node bond.mjs prove --creator 0x.. --before 2025-01-01
+//                                                build the zero-knowledge bond proof (needs nargo + bb)
+//   node bond.mjs exit-args                      the arguments for earlyExit (this REVEALS the X account)
+//
+// Files (all in the working folder, keep bond-secret.json private, it opens the bond):
+//   bond-secret.json, attestation.json, bond-proof.json
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createPublicClient, http, parseAbi, getAddress, toHex } from "viem";
+import { bscTestnet } from "viem/chains";
+import {
+  newSecret, bondSubstring, proverInputs, domainSeparator, attestationDigest, dateToXIdBound, xIdToDate,
+  XGENERAL_TYPEHASH,
+} from "./lib.mjs";
+import { recoverAddress } from "viem";
+
+const X_VERIFIER = "0x236C4AF8e0674fB22a139DDE4C2A518CBA819932"; // BSC Testnet
+const ORACLE_API = "https://verifyx.taxed.fun/prove";
+const RPC = process.env.BSC_TESTNET_RPC_URL || "https://data-seed-prebsc-1-s1.bnbchain.org:8545";
+const CIRCUIT = new URL("../circuits/sealed_bond/", import.meta.url).pathname;
+const args = process.argv.slice(2);
+const flag = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
+const read = (f) => JSON.parse(readFileSync(f, "utf8"));
+
+const client = () => createPublicClient({ chain: bscTestnet, transport: http(RPC) });
+const abi = parseAbi([
+  "function oracleKey() view returns (address)",
+  "function eip712Domain() view returns (bytes1 fields, string name, string version, uint256 chainId, address verifyingContract, bytes32 salt, uint256[] extensions)",
+]);
+
+/** The verifier's EIP-712 domain separator: EIP-5267 if it has it, else the one that recovers the oracle. */
+async function resolveDomain(att, sig) {
+  const c = client();
+  const oracle = await c.readContract({ address: X_VERIFIER, abi, functionName: "oracleKey" });
+  try {
+    const [, name, version, chainId, verifyingContract] = await c.readContract({ address: X_VERIFIER, abi, functionName: "eip712Domain" });
+    const d = domainSeparator({ name, version, chainId, verifyingContract });
+    if (getAddress(await recoverAddress({ hash: attestationDigest(d, att), signature: sig })) === getAddress(oracle)) return { d, oracle };
+  } catch {}
+  for (const name of ["XGeneralVerifier", "XVerifier", "FlapXVerifier", "Flap X Verifier", "XGeneralProof", "Flap"]) {
+    for (const version of ["1", "2", "1.0", "1.0.0"]) {
+      const d = domainSeparator({ name, version, chainId: 97, verifyingContract: X_VERIFIER });
+      if (getAddress(await recoverAddress({ hash: attestationDigest(d, att), signature: sig })) === getAddress(oracle)) return { d, oracle, name, version };
+    }
+  }
+  throw new Error("could not match the X Verifier's EIP-712 domain; pass --domain 0x...");
+}
+
+const cmd = args[0];
+if (cmd === "secret") {
+  if (existsSync("bond-secret.json") && !args.includes("--force")) throw new Error("bond-secret.json exists (use --force to replace)");
+  const secret = newSecret();
+  writeFileSync("bond-secret.json", JSON.stringify({ secret }, null, 2));
+  console.log("Saved bond-secret.json. Keep it private and backed up: it is the only way to open the bond.\n");
+  console.log("Post this from the X account you are bonding (the code must appear exactly as written):\n");
+  console.log(`Bonding my X account to a Flap launch 🦋 ${bondSubstring(secret)}`);
+  console.log("\nThe code says nothing about which launch. You can delete the tweet once it is attested.");
+} else if (cmd === "attest") {
+  const tweetId = args[1];
+  if (!/^\d+$/.test(tweetId || "")) throw new Error("usage: attest <numeric tweet id>");
+  const { secret } = read("bond-secret.json");
+  const res = await fetch(`${ORACLE_API}?chain_id=97`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tweet_id: tweetId, substring: bondSubstring(secret) }),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(`oracle ${res.status}: ${JSON.stringify(j)}`);
+  if (Number(j.chain_id) !== 97 || getAddress(j.verifier_address) !== getAddress(X_VERIFIER)) throw new Error("attestation is for another chain/verifier");
+  const att = { tweetId: j.tweet_id, xHandle: j.x_handle, xId: j.x_id, substring: j.substring, signature: j.signature };
+  writeFileSync("attestation.json", JSON.stringify(att, null, 2));
+  const born = xIdToDate(att.xId);
+  console.log(`Attested @${att.xHandle} (account created ${born ? "about " + born.toISOString().slice(0, 10) : "before 2013"}). Saved attestation.json.`);
+} else if (cmd === "prove") {
+  const creator = getAddress(flag("--creator"));
+  const before = new Date(flag("--before", new Date(Date.now() - 31 * 864e5).toISOString()));
+  const { secret } = read("bond-secret.json");
+  const a = read("attestation.json");
+  const att = { tweetId: BigInt(a.tweetId), xHandle: a.xHandle, xId: BigInt(a.xId), substring: a.substring };
+  const { d } = flag("--domain") ? { d: flag("--domain") } : await resolveDomain(att, a.signature);
+  const xIdMax = dateToXIdBound(before);
+  const r = await proverInputs({ secret, attestation: att, signature: a.signature, creator, domainSep: d, xIdMax });
+  writeFileSync(CIRCUIT + "Prover.toml", r.toml);
+  const nargo = process.env.NARGO || "nargo", bb = process.env.BB || "bb";
+  execFileSync(nargo, ["execute"], { cwd: CIRCUIT, stdio: "inherit" });
+  execFileSync(bb, ["prove", "-b", "target/sealed_bond.json", "-w", "target/sealed_bond.gz", "-o", "target/proof", "--write_vk", "-t", "evm"], { cwd: CIRCUIT, stdio: "inherit" });
+  const proof = toHex(readFileSync(CIRCUIT + "target/proof/proof"));
+  const out = { creator, commitment: toHex(r.commitment, { size: 32 }), xIdMax: xIdMax.toString(), accountBefore: before.toISOString(), domain: d, oracle: r.oracleAddr, proof };
+  writeFileSync("bond-proof.json", JSON.stringify(out, null, 2));
+  console.log(`Saved bond-proof.json. Paste it into the Sealed Bond app to post the bond (creator ${creator}).`);
+} else if (cmd === "exit-args") {
+  const { secret } = read("bond-secret.json");
+  const a = read("attestation.json");
+  console.log("WARNING: calling earlyExit with these publishes your X account on-chain for good.\n");
+  console.log(JSON.stringify({ proof: { tweetId: a.tweetId, xHandle: a.xHandle, xId: a.xId, substring: a.substring }, signature: a.signature, secret }, null, 2));
+} else {
+  console.log(readFileSync(new URL(import.meta.url)).toString().split("\n").slice(1, 12).join("\n"));
+}
+void XGENERAL_TYPEHASH;

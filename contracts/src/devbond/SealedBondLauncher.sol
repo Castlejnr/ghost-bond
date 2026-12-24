@@ -1,0 +1,539 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.13;
+
+import {IPortalTypes, IPortal} from "src/flap/IPortal.sol";
+import {Initializable} from "@openzeppelin-contracts-upgradeable/proxy/utils/Initializable.sol";
+import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
+import {LibString} from "solady/utils/LibString.sol";
+import {LauncherBase} from "src/flap/LauncherBase.sol";
+import {Distribution, DistributionTarget} from "src/flap/Distribution.sol";
+import {IStrategy} from "src/flap/IStrategy.sol";
+import {LaunchExtensionHelper} from "src/flap/LaunchExtensionHelper.sol";
+import {LauncherDescription} from "src/flap/LauncherHelper.sol";
+import {IXGeneralVerifier, IBondProofVerifier} from "./interfaces/IBondInterfaces.sol";
+import {IFlapTriggerServiceLite, ITriggerReceiverLite} from "./interfaces/IFlapTrigger.sol";
+
+string constant BOND_TITLE_ZH = unicode"密封开发者担保发射";
+string constant BOND_TITLE_EN = "Sealed Dev Bond launch";
+string constant BOND_SUMMARY_ZH =
+    unicode"开发者先用零知识证明绑定一个经 Flap X Verifier 验证的 X 账号，账号保持密封。之后才开放众筹。开发者的代币份额锁定到解锁日；提前取出必须在链上公开该 X 账号，部分代币归出资者，担保 BNB 进入金库分给持有者。按时解锁则账号永不公开。";
+string constant BOND_SUMMARY_EN =
+    "The dev first bonds a Flap-verified X account with a zero-knowledge proof; the account stays sealed. Only then does the raise open. The dev's token share is locked until the unlock date. Pulling it out early requires revealing that X account on-chain, hands part of the tokens to backers and sends the dev's BNB stake to the vault for holders. If the dev waits for the unlock, the account is never revealed.";
+
+/// @notice Payload for `Portal.newLauncher(factory, abi.encode(BondConfig))`.
+/// @param name         Token name.
+/// @param symbol       Token symbol.
+/// @param meta         Metadata IPFS CID.
+/// @param salt         Launch salt, mined so the token address ends in `0x7777`.
+/// @param targetRaise  BNB raised from backers before launch. All of it seeds the pool.
+/// @param saleDuration Raise window in seconds. It starts when the bond is posted, not at creation.
+/// @param bondBps      Dev's share of supply, held by this Launcher as the bond (100 = 1% .. 2000 = 20%).
+/// @param lockDuration Seconds after launch before the dev's share unlocks without a reveal.
+/// @param slashBps     Share of the dev's tokens handed to backers on an early exit (0 .. 5000).
+/// @param noteSize     Ghost Dividends vault: tokens per note (18 decimals).
+/// @param epochLength  Ghost Dividends vault: epoch length in seconds.
+/// @param commitment   keccak256(secret ++ uint128 xId ++ address creator) >> 8, the sealed X account.
+/// @param xIdMax       Account-age bound: the bonded account's numeric ID is below it.
+/// @param proof        UltraHonk proof from circuits/sealed_bond, made by the dev with cli/bond.mjs.
+///                     No valid sealed bond, no Launcher: it is checked when the Launcher is created.
+struct BondConfig {
+    string name;
+    string symbol;
+    string meta;
+    bytes32 salt;
+    uint256 targetRaise;
+    uint256 saleDuration;
+    uint16 bondBps;
+    uint64 lockDuration;
+    uint16 slashBps;
+    uint256 noteSize;
+    uint256 epochLength;
+    uint256 commitment;
+    uint256 xIdMax;
+    bytes proof;
+}
+
+/// @notice What every Launcher reads from its factory (fixed at factory construction).
+interface ISealedBondFactoryConfig {
+    function bondVerifier() external view returns (address);
+    function xVerifier() external view returns (address);
+    function attestDomain() external view returns (bytes32);
+    function attestTypeHash() external view returns (bytes32);
+    function ghostVaultFactory() external view returns (address);
+    function triggerService() external view returns (address);
+}
+
+/// @title SealedBondLauncher
+/// @notice A Pool Launch Launcher where the dev stakes a sealed, Flap-verified X account.
+///
+///   1-2. BONDED  Dev creates the Launcher through `Portal.newLauncher` with a ZK proof: "Flap's X
+///                Verifier attested a tweet from an X account older than <date>, and `commitment` hides
+///                that account". The proof is checked in `initialize`, so a Launcher without a valid
+///                sealed bond cannot exist. `msg.value` = salt-lock fee + Trigger fee + optional BNB stake.
+///                The raise opens at once.
+///   3. LAUNCHED  The contribution that fills `targetRaise` launches the token on Flap's Pool Launch,
+///                with the Ghost Dividends vault in the VAULT slot. Half the supply seeds the pool, the
+///                rest comes back here: backers' share + the dev's bond share.
+///   4a. KEPT     After the unlock date anyone (or Flap's Trigger) calls `settle`: the dev gets the bond
+///                tokens and stake back. The X account is never revealed.
+///   4b. BROKEN   Before the unlock date the dev's tokens can only leave through `earlyExit`, which must
+///                carry the raw X Verifier attestation and the bond secret. The contract checks both and
+///                writes the X handle on-chain. `slashBps` of the tokens go to backers, the BNB stake to
+///                the Ghost Dividends vault (holders), and the dev takes the rest.
+///
+///   There is no key holder and no committee: breaking the rule and revealing are the same transaction.
+///   Limit (stated in the UI): it cannot see tokens the dev buys or sells from other wallets.
+contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerReceiverLite {
+    using SafeTransferLib for address;
+
+    enum Phase {
+        BONDED,
+        LAUNCHED,
+        KEPT,
+        BROKEN,
+        FAILED
+    }
+
+    uint256 public constant TOTAL_SUPPLY = 1_000_000 ether;
+    uint256 public constant POOL_TOKEN = TOTAL_SUPPLY / 2;
+    uint256 public constant DISTRIBUTED_TOKEN = TOTAL_SUPPLY - POOL_TOKEN;
+    string public constant BOND_PREFIX = "flapbond:";
+    /// @dev X's Snowflake epoch (ms). Snowflake IDs: id >> 22 = ms since this epoch.
+    uint256 internal constant X_EPOCH_MS = 1288834974657;
+    /// @dev Bonded accounts must be at least this old when the bond is posted.
+    uint256 public constant MIN_ACCOUNT_AGE = 30 days;
+
+    address public hub;
+    address public factory;
+    address public creator;
+    bytes32 public launchSalt;
+    uint256 public targetRaise;
+    uint256 public saleDuration;
+    uint256 public saleDeadline;
+    uint16 public bondBps;
+    uint64 public lockDuration;
+    uint16 public slashBps;
+    uint256 public noteSize;
+    uint256 public epochLength;
+
+    string public name;
+    string public symbol;
+    string public meta;
+
+    Phase public phase;
+
+    // bond
+    uint256 public commitment;
+    uint256 public xIdMax;
+    uint256 public stake;
+    uint256 internal triggerFeeReserved;
+    uint256 public triggerRequestId;
+    uint64 public unlockAt;
+
+    // reveal (set only on an early exit)
+    string public revealedHandle;
+    uint128 public revealedXId;
+    uint128 public revealedTweetId;
+
+    // raise
+    uint256 public raised;
+    mapping(address account => uint256 amount) public contributions;
+    bool public launching;
+    bool internal distributionInitialized;
+
+    // after launch
+    address public token;
+    address public pool;
+    address public vault;
+    uint256 public bondTokens;
+    /// @notice Tokens backers share pro rata; grows when an early exit is slashed.
+    uint256 public backerPool;
+    /// @notice BNB backers share pro rata when the vault refused the forfeited stake.
+    uint256 public backerBnbPool;
+    mapping(address account => uint256 amount) public claimed;
+    mapping(address account => uint256 amount) public claimedBnb;
+
+    event BondPosted(uint256 commitment, uint256 xIdMax, uint256 stake, uint256 saleDeadline);
+    event Contributed(address indexed account, uint256 amount);
+    event Launched(address indexed token, address indexed pool, address indexed vault, uint64 unlockAt);
+    event Claimed(address indexed account, uint256 tokens, uint256 bnb);
+    event Refunded(address indexed account, uint256 amount);
+    event BondKept(uint256 tokens, uint256 stake);
+    event BondBroken(string xHandle, uint128 xId, uint128 tweetId, uint256 tokensToDev, uint256 tokensSlashed, uint256 stakeForfeited);
+    event TriggerScheduled(uint256 requestId, uint64 executeAfter);
+
+    error InvalidConfig();
+    error WrongPhase(Phase phase);
+    error NotCreator();
+    error BadBondProof();
+    error OracleMismatch();
+    error AccountTooNew();
+    error SaleClosed();
+    error ZeroContribution();
+    error TargetExceeded();
+    error LaunchInProgress();
+    error UnauthorizedDistribution();
+    error NothingToClaim();
+    error RefundUnavailable();
+    error NothingToRefund();
+    error EthTransferFailed();
+    error TooEarly();
+    error TooLate();
+    error BadAttestation();
+    error WrongSecret();
+    error NotTrigger();
+
+    /// @custom:oz-upgrades-unsafe-allow constructor
+    constructor() {
+        _disableInitializers();
+    }
+
+    function initialize(address hub_, address creator_, BondConfig calldata c) external payable initializer {
+        if (hub_ == address(0) || creator_ == address(0)) revert InvalidConfig();
+        hub = hub_;
+        factory = msg.sender;
+        creator = creator_;
+        launchSalt = c.salt;
+        targetRaise = c.targetRaise;
+        saleDuration = c.saleDuration;
+        bondBps = c.bondBps;
+        lockDuration = c.lockDuration;
+        slashBps = c.slashBps;
+        noteSize = c.noteSize;
+        epochLength = c.epochLength;
+        name = c.name;
+        symbol = c.symbol;
+        meta = c.meta;
+
+        _checkBond(c.commitment, c.xIdMax, c.proof);
+        commitment = c.commitment;
+        xIdMax = c.xIdMax;
+
+        uint256 saltFee = IPortal(hub_).SALT_LOCK_FEE();
+        uint256 trigFee = triggerFee();
+        if (msg.value < saltFee + trigFee) revert InvalidConfig();
+        triggerFeeReserved = trigFee;
+        stake = msg.value - saltFee - trigFee;
+        IPortal(hub_).lockSalt{value: saltFee}(c.salt, uint8(IPortalTypes.LaunchKind.DIRECT_V2_POOL_TAX));
+
+        phase = Phase.BONDED;
+        saleDeadline = block.timestamp + c.saleDuration;
+        emit BondPosted(c.commitment, c.xIdMax, stake, saleDeadline);
+    }
+
+    function _getHub() internal view override returns (address) {
+        return hub;
+    }
+
+    function _cfg() internal view returns (ISealedBondFactoryConfig) {
+        return ISealedBondFactoryConfig(factory);
+    }
+
+    /// @notice Trigger fee reserved at creation (0 without a Trigger service).
+    function triggerFee() public view returns (uint256 fee) {
+        address trig = _cfg().triggerService();
+        if (trig == address(0)) return 0;
+        try IFlapTriggerServiceLite(trig).getFee() returns (uint256 f) {
+            fee = f;
+        } catch {}
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 1-2. The sealed bond
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// @dev Public inputs, in circuit order: commitment, creator, domain_hi, domain_lo, type_hi, type_lo,
+    ///      oracle_addr, x_id_max. The oracle key is read live from Flap's X Verifier.
+    function _checkBond(uint256 commitment_, uint256 xIdMax_, bytes calldata proof) internal view {
+        if (xIdMax_ > maxXIdForMinAge()) revert AccountTooNew();
+        ISealedBondFactoryConfig cfg = _cfg();
+        address oracle = IXGeneralVerifier(cfg.xVerifier()).oracleKey();
+        if (oracle == address(0)) revert OracleMismatch();
+        bytes32[] memory pi = new bytes32[](8);
+        bytes32 d = cfg.attestDomain();
+        bytes32 t = cfg.attestTypeHash();
+        pi[0] = bytes32(commitment_);
+        pi[1] = bytes32(uint256(uint160(creator)));
+        pi[2] = bytes32(uint256(d) >> 128);
+        pi[3] = bytes32(uint256(d) & type(uint128).max);
+        pi[4] = bytes32(uint256(t) >> 128);
+        pi[5] = bytes32(uint256(t) & type(uint128).max);
+        pi[6] = bytes32(uint256(uint160(oracle)));
+        pi[7] = bytes32(xIdMax_);
+        if (!IBondProofVerifier(cfg.bondVerifier()).verify(proof, pi)) revert BadBondProof();
+    }
+
+    /// @notice Largest account-ID bound accepted now: accounts created at least MIN_ACCOUNT_AGE ago.
+    function maxXIdForMinAge() public view returns (uint256) {
+        uint256 cutoffMs = (block.timestamp - MIN_ACCOUNT_AGE) * 1000;
+        if (cutoffMs <= X_EPOCH_MS) return 0;
+        return (cutoffMs - X_EPOCH_MS) << 22;
+    }
+
+    /// @notice The substring the dev's tweet must contain for a given bond secret.
+    function bondSubstring(bytes32 secret) public pure returns (string memory) {
+        bytes32 n = keccak256(abi.encodePacked(secret));
+        return string.concat(BOND_PREFIX, LibString.toHexStringNoPrefix(uint256(n) >> 96, 20));
+    }
+
+    function commitmentOf(bytes32 secret, uint128 xId, address creator_) public pure returns (uint256) {
+        return uint256(keccak256(abi.encodePacked(secret, xId, creator_))) >> 8;
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 3. Raise and launch
+    // ─────────────────────────────────────────────────────────────────────────
+
+    function contribute() external payable {
+        if (launching) revert LaunchInProgress();
+        if (phase != Phase.BONDED) revert WrongPhase(phase);
+        if (block.timestamp >= saleDeadline) revert SaleClosed();
+        if (msg.value == 0) revert ZeroContribution();
+        if (raised + msg.value > targetRaise) revert TargetExceeded();
+
+        raised += msg.value;
+        contributions[msg.sender] += msg.value;
+        emit Contributed(msg.sender, msg.value);
+
+        if (raised == targetRaise) _launch();
+    }
+
+    /// @notice After a missed raise: backers take their BNB back, the dev takes the stake back.
+    function refund() external {
+        if (phase == Phase.BONDED && block.timestamp >= saleDeadline && raised < targetRaise) {
+            phase = Phase.FAILED;
+        }
+        if (phase != Phase.FAILED) revert RefundUnavailable();
+        uint256 amount = contributions[msg.sender];
+        contributions[msg.sender] = 0;
+        if (msg.sender == creator) {
+            amount += stake + triggerFeeReserved;
+            stake = 0;
+            triggerFeeReserved = 0;
+        }
+        if (amount == 0) revert NothingToRefund();
+        _sendBnb(msg.sender, amount);
+        emit Refunded(msg.sender, amount);
+    }
+
+    function _launch() private {
+        IPortalTypes.CreateTaxTokenParams memory p = _buildParams();
+        Distribution memory dist = Distribution({
+            target: DistributionTarget.EXPLICIT,
+            strategy: address(this),
+            amount: uint128(DISTRIBUTED_TOKEN),
+            configData: ""
+        });
+        IPortalTypes.CreatorBuyParams memory creatorBuy;
+
+        launching = true;
+        (address token_, address pool_) = IPortal(hub).launchTaxTokenV2{value: targetRaise}(p, dist, creatorBuy);
+        launching = false;
+
+        token = token_;
+        pool = pool_;
+        (vault,) = IPortal(hub).getLaunchVault(token_);
+        bondTokens = (TOTAL_SUPPLY * bondBps) / 10_000;
+        backerPool = DISTRIBUTED_TOKEN - bondTokens;
+        unlockAt = uint64(block.timestamp) + lockDuration;
+        phase = Phase.LAUNCHED;
+        emit Launched(token_, pool_, vault, unlockAt);
+
+        _scheduleSettle();
+    }
+
+    function _scheduleSettle() private {
+        address trig = _cfg().triggerService();
+        uint256 fee = triggerFeeReserved;
+        if (trig == address(0)) return;
+        triggerFeeReserved = 0;
+        // A Trigger failure must never block the launch: fall back to a manual `settle`.
+        try IFlapTriggerServiceLite(trig).requestTrigger{value: fee}(unlockAt) returns (uint256 id) {
+            triggerRequestId = id;
+            emit TriggerScheduled(id, unlockAt);
+        } catch {
+            stake += fee;
+        }
+    }
+
+    /// @inheritdoc IStrategy
+    function initializeDistribution(address token_, uint256 amount, bytes calldata, bytes32) external override onlyHub {
+        if (!launching || distributionInitialized) revert UnauthorizedDistribution();
+        if (token_ == address(0) || amount != DISTRIBUTED_TOKEN) revert InvalidConfig();
+        distributionInitialized = true;
+        token = token_;
+        token_.safeTransferFrom(msg.sender, address(this), amount);
+        emit FlapDistributionInitialized(token_, amount);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Backers
+    // ─────────────────────────────────────────────────────────────────────────
+
+    function claimable(address account) public view returns (uint256 tokens, uint256 bnb) {
+        if (phase < Phase.LAUNCHED || phase == Phase.FAILED) return (0, 0);
+        uint256 c = contributions[account];
+        tokens = (c * backerPool) / targetRaise - claimed[account];
+        bnb = (c * backerBnbPool) / targetRaise - claimedBnb[account];
+    }
+
+    function claim() external {
+        (uint256 tokens, uint256 bnb) = claimable(msg.sender);
+        if (tokens == 0 && bnb == 0) revert NothingToClaim();
+        claimed[msg.sender] += tokens;
+        claimedBnb[msg.sender] += bnb;
+        if (tokens > 0) token.safeTransfer(msg.sender, tokens);
+        if (bnb > 0) _sendBnb(msg.sender, bnb);
+        emit Claimed(msg.sender, tokens, bnb);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 4a. Kept
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// @notice After the unlock date: release the dev's tokens and stake. Callable by anyone.
+    function settle() public {
+        if (phase != Phase.LAUNCHED) revert WrongPhase(phase);
+        if (block.timestamp < unlockAt) revert TooEarly();
+        phase = Phase.KEPT;
+        uint256 t = bondTokens;
+        uint256 s = stake;
+        stake = 0;
+        token.safeTransfer(creator, t);
+        if (s > 0) _sendBnb(creator, s);
+        emit BondKept(t, s);
+    }
+
+    /// @notice Flap Trigger callback, scheduled at launch for `unlockAt`.
+    function trigger(uint256 requestId) external override {
+        if (msg.sender != _cfg().triggerService() || requestId != triggerRequestId) revert NotTrigger();
+        if (phase == Phase.LAUNCHED && block.timestamp >= unlockAt) settle();
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 4b. Broken: the only early way out is a reveal
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// @notice Take the dev's tokens before the unlock date. Publishes the bonded X account.
+    /// @dev Flat arguments (no struct, no bytes) so a Flap Mini App can call it. The attested substring is
+    ///      not passed: it must be `bondSubstring(secret)`, so it is rebuilt here.
+    /// @param tweetId  Tweet ID from the X Verifier attestation.
+    /// @param xHandle  Lowercase X handle from the attestation.
+    /// @param xId      X numeric user ID from the attestation.
+    /// @param v        Oracle signature, v.
+    /// @param r        Oracle signature, r.
+    /// @param s        Oracle signature, s.
+    /// @param secret   The bond secret (its hash is in the tweet; it opens `commitment`).
+    function earlyExit(
+        uint128 tweetId,
+        string calldata xHandle,
+        uint128 xId,
+        uint8 v,
+        bytes32 r,
+        bytes32 s,
+        bytes32 secret
+    ) external {
+        if (msg.sender != creator) revert NotCreator();
+        if (phase != Phase.LAUNCHED) revert WrongPhase(phase);
+        if (block.timestamp >= unlockAt) revert TooLate();
+        if (commitmentOf(secret, xId, creator) != commitment) revert WrongSecret();
+        IXGeneralVerifier.XGeneralProof memory proof = IXGeneralVerifier.XGeneralProof({
+            tweetId: tweetId,
+            xHandle: xHandle,
+            xId: xId,
+            substring: bondSubstring(secret)
+        });
+        if (!IXGeneralVerifier(_cfg().xVerifier()).verify(proof, abi.encodePacked(r, s, v))) revert BadAttestation();
+
+        phase = Phase.BROKEN;
+        revealedHandle = xHandle;
+        revealedXId = xId;
+        revealedTweetId = tweetId;
+
+        uint256 slashed = (bondTokens * slashBps) / 10_000;
+        uint256 toDev = bondTokens - slashed;
+        backerPool += slashed;
+        uint256 st = stake;
+        stake = 0;
+        if (st > 0) {
+            (bool ok,) = vault.call{value: st, gas: 200_000}("");
+            if (!ok) backerBnbPool += st;
+        }
+        token.safeTransfer(creator, toDev);
+        emit BondBroken(xHandle, xId, tweetId, toDev, slashed, st);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Views for the UI
+    // ─────────────────────────────────────────────────────────────────────────
+
+    function phaseCode() external view returns (uint256) {
+        return uint256(phase);
+    }
+
+    function isBroken() external view returns (bool) {
+        return phase == Phase.BROKEN;
+    }
+
+    function expectedToken() external view returns (address) {
+        return token;
+    }
+
+    function _description() internal view override returns (LauncherDescription memory d) {
+        d.name = name;
+        d.symbol = symbol;
+        d.quoteToken = address(0);
+        d.targetRaise = targetRaise;
+        d.poolTokenRatio = (POOL_TOKEN * 1e18) / TOTAL_SUPPLY;
+        d.titleZh = BOND_TITLE_ZH;
+        d.titleEn = BOND_TITLE_EN;
+        d.summaryZh = BOND_SUMMARY_ZH;
+        d.summaryEn = BOND_SUMMARY_EN;
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Launch parameters
+    // ─────────────────────────────────────────────────────────────────────────
+
+    function _buildParams() private view returns (IPortalTypes.CreateTaxTokenParams memory p) {
+        p.name = name;
+        p.symbol = symbol;
+        p.meta = meta;
+        p.totalSupply = TOTAL_SUPPLY;
+        p.salt = launchSalt;
+        p.quoteToken = address(0);
+        p.dexId = 0;
+        p.poolQuote = targetRaise;
+        p.poolToken = POOL_TOKEN;
+        p.buyTaxRate = 300;
+        p.sellTaxRate = 500;
+        p.taxDuration = 30 days;
+        p.antiFarmerDuration = 1 days;
+        p.feeConfigs = _feeConfigs();
+        p.exemptAddrs = new address[](0);
+        (p.extensionID, p.extensionData) = LaunchExtensionHelper.encodeCreator(creator);
+    }
+
+    /// @dev All tax goes to the Ghost Dividends vault (private holder dividends). Without a vault
+    ///      factory configured (local tests), it is burned instead.
+    function _feeConfigs() private view returns (IPortalTypes.FeeConfig[] memory fees) {
+        address gv = _cfg().ghostVaultFactory();
+        fees = new IPortalTypes.FeeConfig[](1);
+        if (gv == address(0)) {
+            fees[0] = IPortalTypes.FeeConfig({feeType: IPortalTypes.FeeSlotType.DEFLATION, bps: 10_000, configData: ""});
+        } else {
+            fees[0] = IPortalTypes.FeeConfig({
+                feeType: IPortalTypes.FeeSlotType.VAULT,
+                bps: 10_000,
+                configData: abi.encode(
+                    IPortalTypes.FeeConfigVault({vaultFactory: gv, vaultData: abi.encode(noteSize, epochLength)})
+                )
+            });
+        }
+    }
+
+    function _sendBnb(address to, uint256 amount) private {
+        (bool ok,) = to.call{value: amount}("");
+        if (!ok) revert EthTransferFailed();
+    }
+}

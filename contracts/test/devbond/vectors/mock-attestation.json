@@ -1,0 +1,16 @@
+{
+  "oracle": "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A",
+  "verifier": "0x236C4AF8e0674fB22a139DDE4C2A518CBA819932",
+  "creator": "0x1000000000000000000000000000000000000001",
+  "secret": "0xabababababababababababababababababababababababababababababababab",
+  "attestation": {
+    "tweetId": "1870000000000000000",
+    "xHandle": "flapdev_test",
+    "xId": "1234567890123456789",
+    "substring": "flapbond:7d3a608bb850f47c2d77d6be73b8f93c94a80264"
+  },
+  "signature": "0xd88ba379cee959e817fbd159f1a68ae82220a87c889e9a5431a07f978889236e721934934f3c502d109aceb0baef69bbaeb2aa162a034769f53c3b61802edb9d1b",
+  "domainSep": "0x853d04a8e4ef3122527c2136d44b21ee338be170a699394ecd8d0cd1a3dd22db",
+  "xIdMax": "1874244142494646272",
+  "commitment": "0x00049325a74edee2e6288b66016e303586fa8caed928e8ed2bdcf96b1db1b96d"
+}

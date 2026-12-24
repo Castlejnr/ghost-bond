@@ -1,0 +1,9 @@
+{
+  "name": "sealed-bond-cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Dev-side helper for the Sealed Dev Bond: makes the bond secret, gets the Flap X Verifier attestation, and builds the zero-knowledge setup proof.",
+  "bin": { "sealed-bond": "bond.mjs" },
+  "dependencies": { "viem": "2.21.54" }
+}
