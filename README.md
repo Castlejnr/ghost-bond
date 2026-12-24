@@ -40,3 +40,7 @@ Actions → **Deploy to BNB testnet** → Run workflow. Needs the `DEPLOYER_KEY`
 | Vault implementation | `0x62a4f9e3Cf4Ef0a2f1c39650d17E19F17ec3bEa5` |
 | Demo vault (stand-in ERC20 until the joint Pool Launch) | `0x0f9a86C4Da1f22216F466B39ee0728Fa0a33CD36` |
 | Demo token | `0x16286923B7761ac249A654f4E16dcCc391D820F1` |
+
+### Testnet demo run (Dec 24, 2026)
+
+4 demo holders shielded 2 notes each (8 notes). 0.04 tBNB was paid in as tax. Epoch 1 closed with no earners, so the 0.04 carried over. Epoch 2 then split it across the 8 notes, 0.005 tBNB each. A ghost claim with a ring of all 8 notes paid one share to a fresh wallet, minus a 0.0001 tBNB relayer fee. The holder's wallet never touched the claim transaction. Vault state after the claim: `claims=1`, `totalClaimed=0.005 tBNB`, balance 0.035 tBNB left for the other 7 notes.
