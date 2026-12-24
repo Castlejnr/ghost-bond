@@ -51,6 +51,9 @@ jobs:
         run: |
           for kv in $OPTIONS; do export "$kv"; done
           echo "tls certificate of the target:"; echo | openssl s_client -connect api.ethos.network:443 -servername api.ethos.network 2>/dev/null | openssl x509 -noout -text | grep -E "Public Key Algorithm|Signature Algorithm" | head -2
+          N=d511b29f688cd0c2d7d9ec3e148e51b63a5390cf-18080.dstack-base-prod7.phala.network
+          echo "attestor reachability:"; curl -sS -m 15 -o /dev/null -w "https %{http_code}\n" "https://$N/" || true
+          echo | timeout 15 openssl s_client -connect "$N:443" -servername "$N" 2>&1 | grep -E "Verify return|subject=|CONNECTED|errno" | head -4 || true
           node ethos.mjs attest "$HANDLE"
       - uses: actions/upload-artifact@v4
         if: inputs.mode == 'attest'

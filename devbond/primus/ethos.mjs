@@ -67,7 +67,7 @@ if (cmd === "probe") {
   const responseResolves = [[{ keyName: "score", parseType: "json", parsePath: path, op: "SHA256_EX" }]];
   const result = await pn.attest({
     ...attestParams, ...submitted, requests, responseResolves,
-    sslCipher: process.env.SSL_CIPHER || "ECDHE-ECDSA-AES128-GCM-SHA256", attMode: { algorithmType: process.env.ALGORITHM || "proxytls" }, noProxy: false, getAllJsonResponse: "true",
+    sslCipher: process.env.SSL_CIPHER || "ECDHE-ECDSA-AES128-GCM-SHA256", attMode: { algorithmType: process.env.ALGORITHM || "proxytls" }, noProxy: process.env.NO_PROXY_TLS === "true", getAllJsonResponse: "true",
   }, 5 * 60 * 1000);
   const taskId = result[0].taskId;
   const verified = await pn.verifyAndPollTaskResult({ taskId, reportTxHash: result[0].reportTxHash });
