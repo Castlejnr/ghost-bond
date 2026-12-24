@@ -55,7 +55,5 @@ jobs:
         run: npx tsc --noEmit
         working-directory: ${{ runner.temp }}/tpl
       - name: vault:check
-        # Fails until manifest.json carries the deployed testnet factory address.
-        continue-on-error: true
         run: yarn vault:check ghost-dividends
         working-directory: ${{ runner.temp }}/tpl

@@ -30,3 +30,13 @@ forge test -vv
 ## Deploy (BNB testnet)
 
 Actions → **Deploy to BNB testnet** → Run workflow. Needs the `DEPLOYER_KEY` repo secret (a testnet-only key with tBNB).
+
+## Deployed on BNB testnet (chain 97)
+
+| Contract | Address |
+|---|---|
+| GhostDividendsPoolFactory (pl-v1) | `0xF56aA4fe4EabC09136D9539253F6171D48538Aac` |
+| Vault beacon | `0x2aDe7D4d46ea311C5Ecd50F51FC157cAfC56dc44` |
+| Vault implementation | `0x62a4f9e3Cf4Ef0a2f1c39650d17E19F17ec3bEa5` |
+| Demo vault (stand-in ERC20 until the joint Pool Launch) | `0x0f9a86C4Da1f22216F466B39ee0728Fa0a33CD36` |
+| Demo token | `0x16286923B7761ac249A654f4E16dcCc391D820F1` |
