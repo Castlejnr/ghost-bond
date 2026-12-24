@@ -65,11 +65,8 @@ jobs:
         run: |
           forge build --sizes 2>&1 | grep -E "HonkVerifier|Contract" | tee -a "$GITHUB_STEP_SUMMARY" || true
           ls out/BondHonkVerifier.sol/
-          ART=out/BondHonkVerifier.sol/HonkVerifier.json
-          [ -f "$ART" ] || ART=$(ls -S out/BondHonkVerifier.sol/*.json | head -1)
-          echo "verifier artifact: $ART" | tee -a "$GITHUB_STEP_SUMMARY"
-          jq -j '.bytecode.object' "$ART" > ../../contracts/test/devbond/vectors/generated/verifier.bytecode.hex
-          wc -c ../../contracts/test/devbond/vectors/generated/verifier.bytecode.hex
+          npm i --silent --no-audit --no-fund
+          node link.mjs ../../contracts/test/devbond/vectors/generated/verifier.linked.json | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Real proof against the generated verifier
         working-directory: contracts
         run: |
@@ -82,7 +79,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           mkdir -p devbond/verifier/vk
           cp devbond/circuits/sealed_bond/target/proof/vk devbond/verifier/vk/vk
-          git add -f devbond/verifier/src/BondHonkVerifier.sol devbond/verifier/vk/vk contracts/test/devbond/vectors/generated/verifier.bytecode.hex
+          git add -f devbond/verifier/src/BondHonkVerifier.sol devbond/verifier/vk/vk contracts/test/devbond/vectors/generated/verifier.linked.json
           if git diff --cached --quiet; then echo "verifier unchanged"; else
             git commit -m "Sealed Dev Bond: regenerate UltraHonk verifier [skip ci]"
             git push origin "HEAD:${GITHUB_REF_NAME}"
@@ -111,6 +108,7 @@ jobs:
             echo "oracleKey: $(cast call $XV 'oracleKey()(address)' --rpc-url $BSC_TESTNET_RPC_URL)"
             echo "eip712Domain: $(cast call $XV 'eip712Domain()(bytes1,string,string,uint256,address,bytes32,uint256[])' --rpc-url $BSC_TESTNET_RPC_URL 2>&1 | tr '\n' ' ')"
             echo "DOMAIN_SEPARATOR: $(cast call $XV 'DOMAIN_SEPARATOR()(bytes32)' --rpc-url $BSC_TESTNET_RPC_URL 2>&1 | tr '\n' ' ')"
+            echo "CREATE2 deployer code bytes: $(cast codesize 0x4e59b44847b379578588920cA78FbF26c0B4956C --rpc-url $BSC_TESTNET_RPC_URL)"
             echo "Trigger code bytes: $(cast codesize $TRIG --rpc-url $BSC_TESTNET_RPC_URL)"
             echo "Trigger fee: $(cast call $TRIG 'getFee()(uint256)' --rpc-url $BSC_TESTNET_RPC_URL 2>&1)"
             echo "Portal SALT_LOCK_FEE: $(cast call 0x000042108465206185A077Edc3F3fd2b49060000 'SALT_LOCK_FEE()(uint256)' --rpc-url $BSC_TESTNET_RPC_URL 2>&1)"

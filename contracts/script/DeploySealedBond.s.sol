@@ -3,6 +3,7 @@ pragma solidity ^0.8.13;
 
 import {Script, console} from "forge-std/Script.sol";
 import {SealedBondLauncherFactory} from "src/devbond/SealedBondLauncherFactory.sol";
+import {BondVerifierLoader} from "script/devbond/BondVerifierLoader.sol";
 
 interface IEip5267 {
     function eip712Domain()
@@ -20,7 +21,7 @@ interface IEip5267 {
 ///         The X Verifier's EIP-712 domain is read on-chain, so bond proofs are checked against the real one.
 ///
 ///   forge script script/DeploySealedBond.s.sol --rpc-url $BSC_TESTNET_RPC --broadcast --private-key $DEPLOYER_KEY
-contract DeploySealedBond is Script {
+contract DeploySealedBond is Script, BondVerifierLoader {
     address constant HUB = 0x000042108465206185A077Edc3F3fd2b49060000;
     address constant GUARDIAN_TESTNET = 0x00004d58290854c5E9880F4b5B1993c6Ad8b0000;
     address constant X_VERIFIER_TESTNET = 0x236C4AF8e0674fB22a139DDE4C2A518CBA819932;
@@ -38,15 +39,8 @@ contract DeploySealedBond is Script {
             IEip5267(X_VERIFIER_TESTNET).eip712Domain();
         bytes32 domain =
             keccak256(abi.encode(DOMAIN_TYPEHASH, keccak256(bytes(name)), keccak256(bytes(version)), chainId, vc));
-        bytes memory verifierCode =
-            vm.parseBytes(vm.readFile("test/devbond/vectors/generated/verifier.bytecode.hex"));
-
         vm.startBroadcast();
-        address verifier;
-        assembly {
-            verifier := create(0, add(verifierCode, 32), mload(verifierCode))
-        }
-        require(verifier != address(0), "verifier deploy failed");
+        address verifier = _deployBondVerifier(false);
         SealedBondLauncherFactory factory = new SealedBondLauncherFactory(
             SealedBondLauncherFactory.Deps({
                 hub: HUB,
