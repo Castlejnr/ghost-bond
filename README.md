@@ -3,7 +3,7 @@
 Flap track entry for the BNB Chain Privacy Hackathon: one Flap **Pool Launch** token with two privacy pieces.
 
 - **Ghost Dividends** (vault): the token's trading tax is paid to holders as BNB dividends, and each holder collects their share to any wallet with a ring signature, so a payout can't be traced back to the wallet that holds the tokens. Works for every holder, including people who bought on the market.
-- **Sealed Dev Bond** (launcher): see `contracts/src/devbond/`.
+- **Sealed Dev Bond** (launcher): the dev bonds a real, Flap-verified X account with a zero-knowledge proof before the raise opens. It stays sealed unless the dev takes their tokens out before the unlock date, which reveals the account on-chain and pays a penalty to backers and holders. See [docs/sealed-dev-bond.md](docs/sealed-dev-bond.md).
 
 ## Layout
 
@@ -14,7 +14,9 @@ Flap track entry for the BNB Chain Privacy Hackathon: one Flap **Pool Launch** t
 | `contracts/src/GhostDividendsCore.sol` | All vault logic: notes, epochs, Trigger integration, ghost claims |
 | `contracts/src/GhostDividendsPoolLaunch.sol` | pl-v1 vault + factory (the one this entry ships with) |
 | `contracts/src/bonding-curve/` | The same vault for bonding-curve tokens (`newTokenV6WithVault`) |
-| `contracts/src/devbond/` | Sealed Dev Bond launcher |
+| `contracts/src/devbond/` | Sealed Dev Bond launcher + factory |
+| `devbond/` | Sealed Dev Bond circuit (Noir), generated verifier, dev CLI, testnet addresses |
+| `ui/sealed-bond-launcher/` | Launcher UI package for Flap's UI template |
 | `sdk/` | TypeScript ring signer (plain BigInt + viem), used by the tests through `ffi` |
 | `ui/ghost-dividends/` | Vault UI package for Flap's UI template |
 | `relayer/` | Two Vercel functions that pay claim gas for a flat fee |
