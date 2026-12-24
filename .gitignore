@@ -10,3 +10,5 @@ devbond/circuits/sealed_bond/T_*.toml
 devbond/verifier/out/
 devbond/verifier/cache/
 devbond/verifier/node_modules/
+devbond/primus/node_modules
+devbond/primus/ethos-attestation.json

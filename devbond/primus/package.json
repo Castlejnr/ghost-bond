@@ -1,0 +1,11 @@
+{
+  "name": "sealed-bond-primus",
+  "private": true,
+  "type": "module",
+  "description": "Ethos score attestation through Primus Network zkTLS on BNB Testnet, for the Sealed Dev Bond",
+  "dependencies": {
+    "@primuslabs/network-core-sdk": "0.1.19",
+    "ethers": "5.7.2",
+    "tslib": "2.8.1"
+  }
+}
