@@ -3,7 +3,7 @@
 Flap track entry for the BNB Chain Privacy Hackathon: one Flap **Pool Launch** token with two privacy pieces.
 
 - **Ghost Dividends** (vault): the token's trading tax is paid to holders as BNB dividends, and each holder collects their share to any wallet with a ring signature, so a payout can't be traced back to the wallet that holds the tokens. Works for every holder, including people who bought on the market.
-- **Sealed Dev Bond** (launcher): the dev bonds a real, Flap-verified X account with a zero-knowledge proof before the raise opens. It stays sealed unless the dev takes their tokens out before the unlock date, which reveals the account on-chain and pays a penalty to backers and holders. Each sealed account builds a track record of bonds kept and broken, and anyone can vouch BNB that is lost to holders if the bond breaks. See [docs/sealed-dev-bond.md](docs/sealed-dev-bond.md).
+- **Sealed Dev Bond** (launcher): the dev bonds a real, Flap-verified X account with a zero-knowledge proof before the raise opens. Taking tokens out before the unlock date pays a penalty to backers and holders, marks the sealed record Broken and stops the account from bonding again; the dev can also choose to have it name the account on-chain, which the top trust level needs. Each sealed account builds a track record of bonds kept and broken, and anyone can vouch BNB behind a dev: returned with a share of the dev's tokens if the bond is kept, lost to holders if it breaks. The account can be proved with no post at all (Primus zkTLS of the signed-in X session) or with one unlabelled 8-word post that can be deleted. See [docs/sealed-dev-bond.md](docs/sealed-dev-bond.md).
 
 ## Layout
 
