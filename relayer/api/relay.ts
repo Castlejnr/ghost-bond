@@ -37,7 +37,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // Dry run first: only spend gas on claims the vault will accept.
     const sim = await pub.simulateContract({ account, address: b.vault as Address, abi: claimAbi, functionName: "claim", args });
     // BNB testnet rejects tiny tips, so pay a flat legacy gas price.
-    const hash = await wallet.writeContract({ ...sim.request, type: "legacy", gasPrice: parseGwei("1") });
+    const hash = await wallet.writeContract({ ...sim.request, type: "legacy", gasPrice: parseGwei("1") } as any);
     return res.status(200).json({ hash });
   } catch (e) {
     const msg = (e as { shortMessage?: string }).shortMessage ?? (e as Error).message;

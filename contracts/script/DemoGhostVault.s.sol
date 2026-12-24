@@ -65,7 +65,7 @@ contract DemoGhostVault is Script {
         vm.startBroadcast(_opKey());
         GhostDemoToken token = new GhostDemoToken(op);
         address vault = LibClone.deployERC1967BeaconProxy(factory.beacon());
-        GhostDividendsPoolVault(payable(vault)).initialize(address(token), NOTE, 600, factory.triggerService());
+        GhostDividendsPoolVault(payable(vault)).initialize(address(token), NOTE, vm.envOr("EPOCH", uint256(600)), factory.triggerService());
         for (uint256 i = 0; i < HOLDERS; i++) {
             address h = vm.addr(_holderKey(i));
             token.transfer(h, NOTE * NOTES_EACH);

@@ -106,6 +106,37 @@ function jMul(p: Jac, k: bigint): Jac {
 const ptMul = (p: Pt, k: bigint) => fromJac(jMul(toJac(p), k));
 const mulAdd = (a: Pt, s: bigint, b: Pt, c: bigint) => fromJac(jAdd(jMul(toJac(a), s), jMul(toJac(b), c)));
 
+function powMod(b: bigint, e: bigint, m: bigint): bigint {
+  let r = 1n;
+  let x = md(b, m);
+  let k = e;
+  while (k > 0n) {
+    if (k & 1n) r = (r * x) % m;
+    x = (x * x) % m;
+    k >>= 1n;
+  }
+  return r;
+}
+
+const H_DOMAIN = keccak256(toBytes("GhostDividends.H.v1"));
+
+// Each round's base point is fixed in advance, so claims for future rounds can be signed now.
+function epochBase(chainId: bigint, vault: Address, epoch: bigint): Pt {
+  const seed = keccak256(
+    encodeAbiParameters([{ type: "bytes32" }, { type: "uint256" }, { type: "address" }, { type: "uint256" }], [H_DOMAIN, chainId, vault, epoch]),
+  );
+  for (let ctr = 0n; ctr < 256n; ctr++) {
+    const x = BigInt(keccak256(encodePacked(["bytes32", "uint256"], [seed, ctr]))) % FP;
+    const rhs = md(x * x * x + 3n, FP);
+    let y = powMod(rhs, (FP + 1n) / 4n, FP);
+    if ((y * y) % FP === rhs) {
+      if (y > FP - y) y = FP - y;
+      return { x, y };
+    }
+  }
+  throw new Error("hashToCurve failed");
+}
+
 const KEY_DOMAIN = keccak256(toBytes("GhostDividends.key.v1"));
 const CLAIM_DOMAIN = keccak256(toBytes("GhostDividends.claim.v1"));
 const NONCE_DOMAIN = keccak256(toBytes("GhostDividends.nonce.v1"));
@@ -225,6 +256,9 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
   const [recipient, setRecipient] = useState("");
   const [useRelayer, setUseRelayer] = useState(true);
   const [ticket, setTicket] = useState<string | null>(null);
+  const [autoRounds, setAutoRounds] = useState("6");
+  const [autoQueue, setAutoQueue] = useState<{ epoch: string; kx: string }[] | null>(null);
+  const [autoBusy, setAutoBusy] = useState(false);
 
   const [shieldState, setShieldState] = useState<TxButtonState>("idle");
   const [busyNote, setBusyNote] = useState<string | null>(null);
@@ -320,6 +354,27 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
       .then((j: { fee?: string } | null) => setRelayerFee(j && j.fee ? BigInt(j.fee) : null))
       .catch(() => setRelayerFee(null));
   }, []);
+
+  const loadAutoQueue = useCallback(async () => {
+    try {
+      const res = await fetch("https://ghostbond.vercel.app/api/auto", {
+        method: "POST",
+        credentials: "omit",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "status", vault }),
+      });
+      const out = (await res.json()) as { queued?: { epoch: string; kx: string }[] };
+      setAutoQueue(res.ok && Array.isArray(out.queued) ? out.queued : null);
+    } catch {
+      setAutoQueue(null);
+    }
+  }, [vault]);
+
+  useEffect(() => {
+    void loadAutoQueue();
+  }, [loadAutoQueue]);
 
   // Which of my notes this ghost key controls, and whether each already claimed this epoch.
   const myNotes = useMemo<MyNote[]>(() => {
@@ -535,6 +590,101 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
       setError(e instanceof Error && !("shortMessage" in e) ? e.message : handleTxError(e, txErrors));
     } finally {
       setBusyNote(null);
+    }
+  }
+
+  // Rounds of my notes that the relayer already holds a signed claim for.
+  const myQueued = useMemo(() => {
+    if (!master || !autoQueue || autoQueue.length === 0) return [] as { id: bigint; epoch: bigint }[];
+    const found: { id: bigint; epoch: bigint }[] = [];
+    const byEpoch = new Map<string, Set<string>>();
+    for (const q of autoQueue) {
+      if (!byEpoch.has(q.epoch)) byEpoch.set(q.epoch, new Set());
+      byEpoch.get(q.epoch)!.add(q.kx);
+    }
+    for (const [e, set] of byEpoch) {
+      const H = epochBase(BigInt(context.chainId), vault, BigInt(e));
+      for (const n of myNotes) {
+        if (!n.keyMatches) continue;
+        if (set.has(String(ptMul(H, noteSecret(master, vault, BigInt(n.index))).x))) found.push({ id: n.id, epoch: BigInt(e) });
+      }
+    }
+    return found.sort((a, b) => (a.epoch < b.epoch ? -1 : a.epoch > b.epoch ? 1 : 0));
+  }, [autoQueue, context.chainId, master, myNotes, vault]);
+
+  const autoCount = Math.max(1, Math.min(12, Number.parseInt(autoRounds || "0", 10) || 1));
+
+  async function queueAuto() {
+    setError(null);
+    setInfo(null);
+    if (!master) {
+      setError(t("errors.ghostKeyRequired"));
+      return;
+    }
+    if (!recipientOk) {
+      setError(t("errors.recipientRequired"));
+      return;
+    }
+    if (relayerFee === null) {
+      setError(t("states.relayerOffline"));
+      return;
+    }
+    const mine = myNotes.filter((n) => n.keyMatches && n.exitEpoch === NOT_EXITED);
+    if (mine.length === 0) {
+      setError(t("errors.noteNotEligible"));
+      return;
+    }
+    setAutoBusy(true);
+    try {
+      const to = recipient.trim() as Address;
+      const live = notes.filter((n) => n.exitEpoch === NOT_EXITED);
+      const claims: Record<string, unknown>[] = [];
+      for (const note of mine) {
+        // Sign from the first round this note earns in; every ring note must earn in all signed rounds.
+        const start = note.activeFrom > epoch ? note.activeFrom : epoch;
+        const others = live.filter((n) => n.id !== note.id && n.activeFrom <= start);
+        const decoys: NoteRow[] = [];
+        const pool = [...others];
+        while (decoys.length < RING_TARGET - 1 && pool.length > 0) decoys.push(pool.splice(randomIndex(pool.length), 1)[0]);
+        const me = live.find((n) => n.id === note.id)!;
+        const ringRows = [...decoys, me].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        const ring = ringRows.map((r) => r.id);
+        const pubs = ringRows.map((r) => ({ x: r.px, y: r.py }));
+        const pos = ringRows.findIndex((r) => r.id === note.id);
+        const x = noteSecret(master, vault, BigInt(note.index));
+        for (let k = 0n; k < BigInt(autoCount); k++) {
+          const e = start + k;
+          const m = claimMessage(BigInt(context.chainId), vault, e, ring, to, relayerFee);
+          const sig = signRing(m, pubs, pos, x, epochBase(BigInt(context.chainId), vault, e));
+          claims.push({
+            epoch: e.toString(),
+            ring: ring.map(String),
+            keyImage: [sig.keyImage.x.toString(), sig.keyImage.y.toString()],
+            c0: sig.c0.toString(),
+            s: sig.s.map(String),
+            recipient: to,
+            fee: relayerFee.toString(),
+          });
+        }
+      }
+      for (let i = 0; i < claims.length; i += 24) {
+        const res = await fetch("https://ghostbond.vercel.app/api/auto", {
+          method: "POST",
+          credentials: "omit",
+          redirect: "error",
+          referrerPolicy: "no-referrer",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "queue", chainId: String(context.chainId), vault, claims: claims.slice(i, i + 24) }),
+        });
+        const out = (await res.json()) as { queued?: number; error?: string };
+        if (!res.ok) throw new Error(out.error || t("errors.relayFailed"));
+      }
+      setInfo(t("messages.autoQueued", undefined, { count: String(claims.length) }));
+      await loadAutoQueue();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t("errors.relayFailed"));
+    } finally {
+      setAutoBusy(false);
     }
   }
 
@@ -766,6 +916,43 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
                 );
               })}
             </div>
+
+            <div className="mt-4 rounded-[14px] border border-white/10 bg-white/[0.02] p-3">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#eaf1f8]">
+                <Timer className="h-4 w-4 text-[#b69cff]" />
+                {t("sections.auto")}
+              </div>
+              <p className="mt-1 text-xs font-medium leading-5 text-[#7c8899]">{t("hints.auto")}</p>
+              <div className="mt-2 grid gap-2 sm:grid-cols-[120px_1fr]">
+                <Input
+                  inputMode="numeric"
+                  aria-label={t("labels.autoRounds")}
+                  value={autoRounds}
+                  onChange={(e) => setAutoRounds(e.target.value.replace(/[^0-9]/g, "").slice(0, 2))}
+                />
+                <Button
+                  size="sm"
+                  loading={autoBusy}
+                  disabled={!master || !recipientOk || relayerFee === null || !myNotes.some((n) => n.keyMatches && n.exitEpoch === NOT_EXITED)}
+                  onClick={() => void queueAuto()}
+                >
+                  <Send className="h-4 w-4" />
+                  {t("actions.queueAuto", undefined, { count: String(autoCount) })}
+                </Button>
+              </div>
+              <p className="mt-2 text-xs font-medium text-[#7c8899]">
+                {myQueued.length > 0
+                  ? t("states.autoQueued", undefined, {
+                      count: String(myQueued.length),
+                      first: String(myQueued[0].epoch),
+                      last: String(myQueued[myQueued.length - 1].epoch),
+                    })
+                  : t("states.autoNone")}
+              </p>
+              <p className="mt-1 text-xs font-medium leading-5 text-[#7c8899]">{t("notices.autoLinks")}</p>
+            </div>
+
+            <Alert tone="info">{t("notices.fallback")}</Alert>
 
             {ticket ? (
               <div className="mt-3 space-y-2">

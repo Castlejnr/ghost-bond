@@ -94,7 +94,16 @@
     "errors.insufficientFunds": "Not enough BNB for gas.",
     "errors.simulationFailed": "The transaction would fail.",
     "errors.txReverted": "The transaction reverted.",
-    "errors.txFailed": "Something went wrong."
+    "errors.txFailed": "Something went wrong.",
+    "sections.auto": "Claim automatically",
+    "hints.auto": "Sign your claims for the next rounds now. Our relayer sends each one when its round closes, so you don't have to come back. It pays the gas and keeps its fee.",
+    "labels.autoRounds": "Rounds",
+    "actions.queueAuto": "Sign {count} rounds",
+    "states.autoQueued": "{count} claims waiting, rounds {first} to {last}",
+    "states.autoNone": "No automatic claims waiting",
+    "notices.autoLinks": "All rounds you sign pay the wallet above, so they can be linked to each other. They still can't be linked to your notes.",
+    "notices.fallback": "If our relayer is down, nothing is lost. Every round stays claimable straight from the vault contract with your own wallet, or anyone can send your signed claim for you.",
+    "messages.autoQueued": "{count} claims signed and waiting for their rounds"
   },
   "zh": {
     "title": "幽灵分红",
@@ -191,6 +200,15 @@
     "errors.insufficientFunds": "BNB 不足以支付 gas。",
     "errors.simulationFailed": "交易将会失败。",
     "errors.txReverted": "交易已回滚。",
-    "errors.txFailed": "出现错误。"
+    "errors.txFailed": "出现错误。",
+    "sections.auto": "自动领取",
+    "hints.auto": "现在为接下来几轮签好领取。每轮结束时，我们的中继会替你发送，你不用再回来。中继支付 gas 并收取手续费。",
+    "labels.autoRounds": "轮数",
+    "actions.queueAuto": "签署 {count} 轮",
+    "states.autoQueued": "{count} 笔领取等待中，第 {first} 至 {last} 轮",
+    "states.autoNone": "没有等待中的自动领取",
+    "notices.autoLinks": "你签署的各轮都付到上面的钱包，因此彼此可以被关联，但仍无法关联到你的份额。",
+    "notices.fallback": "即使我们的中继停止运行，也不会有损失。每一轮都可以用你自己的钱包直接从金库合约领取，或由任何人代你发送已签名的领取。",
+    "messages.autoQueued": "已签署 {count} 笔领取，等待对应轮次"
   }
 }

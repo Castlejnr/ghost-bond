@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       script:
-        description: "Forge script, e.g. script/DeployGhostDividends.s.sol:DeployGhostDividends (or 'relay-demo' to send a claim through the HTTP relayer)"
+        description: "Forge script, e.g. script/DeployGhostDividends.s.sol:DeployGhostDividends (or 'relay-demo' to send a claim through the HTTP relayer, 'auto-demo' to queue automatic claims)"
         required: true
       env:
         description: "Extra env for the script, KEY=VALUE separated by spaces"
@@ -45,6 +45,10 @@ jobs:
           ADDR=$(cast wallet address --private-key "$KEY")
           for kv in $EXTRA_ENV; do export "$kv"; done
           echo "Operator $ADDR: $(cast balance "$ADDR" --rpc-url "$BSC_TESTNET_RPC" --ether) tBNB" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$SCRIPT" = "auto-demo" ]; then
+            cd ../sdk && OPERATOR_KEY="$KEY" node --experimental-strip-types --no-warnings autoDemo.ts | tee ../contracts/run.log | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [ "$SCRIPT" = "relay-demo" ]; then
             cd ../sdk && OPERATOR_KEY="$KEY" node --experimental-strip-types --no-warnings relayDemo.ts | tee ../contracts/run.log | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0

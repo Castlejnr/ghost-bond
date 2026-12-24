@@ -21,6 +21,7 @@
   ],
   "endpoints": [
     "https://ghostbond.vercel.app/api/info",
-    "https://ghostbond.vercel.app/api/relay"
+    "https://ghostbond.vercel.app/api/relay",
+    "https://ghostbond.vercel.app/api/auto"
   ]
 }

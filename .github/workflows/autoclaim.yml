@@ -1,0 +1,18 @@
+name: Automatic claims
+
+# Asks the relayer to send every queued automatic claim whose dividend round is open.
+# Safe to run any time: the relayer dry-runs each claim and the payout wallet is fixed in its signature.
+# The relayer also does this whenever the Flap panel opens, and once a day from Vercel's cron.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: curl -fsS --max-time 90 -X POST https://ghostbond.vercel.app/api/auto-run | tee -a "$GITHUB_STEP_SUMMARY"
