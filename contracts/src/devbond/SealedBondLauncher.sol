@@ -45,6 +45,10 @@ string constant BOND_SUMMARY_EN =
 /// @param xSource      How the X account was proved: 0 = Flap X Verifier attestation of the dev's 8-word code
 ///                     post; 1 = no post: a Primus zkTLS attestation of X's own API for the signed-in session.
 /// @param xTimestamp   xSource 1 only: time (ms) of that Primus attestation, under 30 days old at creation.
+/// @param revealOnBreak The dev's choice: true puts the X account itself on the line (an early exit must name it
+///                     on-chain) and is needed for the Trusted level. False: an early exit still costs the
+///                     slash, the stake and every vouch, marks the sealed record Broken and burns the account
+///                     for future bonds, but names nobody.
 /// @param burnedRoot   Root of the burned list (SealedBondBurnList) the proof shows the account is not on.
 ///                     Must be one of the list's last 64 roots.
 /// @param proof        UltraHonk proof from circuits/sealed_bond, made by the dev with cli/bond.mjs.
@@ -69,6 +73,7 @@ struct BondConfig {
     uint16 voucherRewardBps;
     uint8 xSource;
     uint64 xTimestamp;
+    bool revealOnBreak;
     uint256 burnedRoot;
     bytes proof;
 }
@@ -92,8 +97,8 @@ interface IBurnListLite {
 /// @notice The factory's track-record registry, written only by its own Launchers.
 interface ISealedBondReputation {
     function recordLaunch(uint256 repId, uint256 stake) external;
-    function recordKept(uint256 repId, uint256 stake, uint64 lockDuration, uint256 vouched) external;
-    function recordBroken(uint256 repId, uint256 stake, uint256 vouched, uint128 xId, uint32 burnLowIndex) external;
+    function recordKept(uint256 repId, uint256 stake, uint64 lockDuration, uint256 vouched, bool onTheLine) external;
+    function recordBroken(uint256 repId, uint256 stake, uint256 vouched, uint128 burnTag, uint32 burnLowIndex) external;
     function reputationPacked(uint256 repId) external view returns (uint256);
 }
 
@@ -172,6 +177,8 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     uint16 public voucherRewardBps;
     /// @notice 0 = bonded through a code post and Flap's X Verifier, 1 = no post (Primus X session).
     uint8 public xSource;
+    /// @notice True if the dev chose to have an early exit name the X account on-chain.
+    bool public revealOnBreak;
     /// @notice Dev tokens set aside for vouchers when the bond was kept.
     uint256 public voucherRewardPool;
     uint256 public stake;
@@ -235,6 +242,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     error TooEarly();
     error TooLate();
     error WrongSecret();
+    error RevealPromised();
     error NotTrigger();
     error CreatorCannotVouch();
     error VouchClosed();
@@ -268,6 +276,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         if (!IBurnListLite(_cfg().burnList()).isKnownRoot(c.burnedRoot)) revert UnknownBurnedRoot();
         _checkBond(c, c.proof);
         xSource = c.xSource;
+        revealOnBreak = c.revealOnBreak;
         ethosMinScore = c.ethosMinScore;
         if (c.voucherRewardBps > 3000) revert InvalidConfig();
         voucherRewardBps = c.voucherRewardBps;
@@ -367,12 +376,27 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         return (cutoffMs - X_EPOCH_MS) << 22;
     }
 
+    /// @notice keccak256(secret ++ creator ++ burnTag ++ accountHash) >> 8, as in the circuit.
     function commitmentOf(bytes32 secret, uint128 xId, address creator_, string memory xHandle)
         public
         pure
         returns (uint256)
     {
-        return uint256(keccak256(abi.encodePacked(secret, xId, creator_, keccak256(bytes(xHandle))))) >> 8;
+        return _commit(secret, creator_, burnTagOf(xId), accountHashOf(xId, xHandle));
+    }
+
+    function _commit(bytes32 secret, address creator_, uint128 tag, bytes32 accountHash) internal pure returns (uint256) {
+        return uint256(keccak256(abi.encodePacked(secret, creator_, tag, accountHash))) >> 8;
+    }
+
+    /// @notice The account's tag on the burned list (first 15 bytes of keccak256(xId ++ 0xb0)): the same for
+    ///         every identity secret, so a burned account can't bond again, and it names nobody.
+    function burnTagOf(uint128 xId) public pure returns (uint128) {
+        return uint128(uint256(keccak256(abi.encodePacked(xId, bytes1(0xb0)))) >> 136);
+    }
+
+    function accountHashOf(uint128 xId, string memory xHandle) public pure returns (bytes32) {
+        return keccak256(abi.encodePacked(xId, keccak256(bytes(xHandle))));
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -495,8 +519,8 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     /// @notice Tokens a voucher receives if the bond is (or was) kept.
     function voucherRewardOf(address account) public view returns (uint256) {
         if (vouched == 0) return 0;
-        uint256 pool = phase == Phase.KEPT ? voucherRewardPool : (bondTokens * voucherRewardBps) / 10_000;
-        return (vouches[account] * pool) / vouched;
+        uint256 rewardTotal = phase == Phase.KEPT ? voucherRewardPool : (bondTokens * voucherRewardBps) / 10_000;
+        return (vouches[account] * rewardTotal) / vouched;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -534,7 +558,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         uint256 t = bondTokens - reward;
         uint256 s = stake;
         stake = 0;
-        ISealedBondReputation(factory).recordKept(repId, s, lockDuration, vouched);
+        ISealedBondReputation(factory).recordKept(repId, s, lockDuration, vouched, revealOnBreak);
         token.safeTransfer(creator, t);
         if (s > 0) _sendBnb(creator, s);
         emit BondKept(t, s, reward);
@@ -558,22 +582,40 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     /// @param secret   This launch's bond secret (it opens `commitment`).
     /// @param burnLowIndex The burned-list leaf just below `xId` (`SealedBondBurnList.findLow`): the account goes
     ///                 on the list so it cannot start a fresh track record.
+    /// @notice Early exit that names the X account on-chain. Any dev can use it; a dev who chose
+    ///         `revealOnBreak` can use only this one.
     function earlyExit(string calldata xHandle, uint128 xId, bytes32 secret, uint32 burnLowIndex) external {
+        uint128 tag = burnTagOf(xId);
+        _openExit(secret, tag, accountHashOf(xId, xHandle));
+        revealedHandle = xHandle;
+        revealedXId = xId;
+        _break(tag, burnLowIndex, xHandle, xId);
+    }
+
+    /// @notice Early exit that names nobody: opens the commitment with the account's burn tag and hash only.
+    ///         The slash, the stake and every vouch are lost all the same, the sealed record shows Broken and
+    ///         the account is burned for future bonds. Not open to a dev who chose `revealOnBreak`.
+    function earlyExitSealed(bytes32 secret, uint128 burnTag, bytes32 accountHash, uint32 burnLowIndex) external {
+        if (revealOnBreak) revert RevealPromised();
+        _openExit(secret, burnTag, accountHash);
+        _break(burnTag, burnLowIndex, "", 0);
+    }
+
+    function _openExit(bytes32 secret, uint128 tag, bytes32 accountHash) internal {
         if (msg.sender != creator) revert NotCreator();
         if (phase != Phase.LAUNCHED) revert WrongPhase(phase);
         if (block.timestamp >= unlockAt) revert TooLate();
-        if (commitmentOf(secret, xId, creator, xHandle) != commitment) revert WrongSecret();
-
+        if (_commit(secret, creator, tag, accountHash) != commitment) revert WrongSecret();
         phase = Phase.BROKEN;
-        revealedHandle = xHandle;
-        revealedXId = xId;
+    }
 
+    function _break(uint128 tag, uint32 burnLowIndex, string memory xHandle, uint128 xId) internal {
         uint256 slashed = (bondTokens * slashBps) / 10_000;
         uint256 toDev = bondTokens - slashed;
         backerPool += slashed;
         uint256 st = stake;
         uint256 vouchLost = vouched;
-        ISealedBondReputation(factory).recordBroken(repId, st, vouchLost, xId, burnLowIndex);
+        ISealedBondReputation(factory).recordBroken(repId, st, vouchLost, tag, burnLowIndex);
         stake = 0;
         // Vouches stay counted in `vouched` for the record; nothing is withdrawable after a break.
         st += vouchLost;
@@ -599,10 +641,11 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     }
 
     /// @notice phase (bits 0-7) | saleDeadline (8-71) | unlockAt (72-135) | ethosMinScore (136-151)
-    ///         | voucherRewardBps (152-167) | xSource (168-175), one read for the UI.
+    ///         | voucherRewardBps (152-167) | xSource (168-175) | revealOnBreak (176), one read for the UI.
     function timeline() external view returns (uint256) {
         return uint256(phase) | (uint256(uint64(saleDeadline)) << 8) | (uint256(unlockAt) << 72)
-            | (uint256(ethosMinScore) << 136) | (uint256(voucherRewardBps) << 152) | (uint256(xSource) << 168);
+            | (uint256(ethosMinScore) << 136) | (uint256(voucherRewardBps) << 152) | (uint256(xSource) << 168)
+            | (revealOnBreak ? uint256(1) << 176 : 0);
     }
 
     /// @notice The sealed account's track record, packed (see SealedBondLauncherFactory.reputationPacked).

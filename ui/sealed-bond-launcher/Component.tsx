@@ -83,6 +83,7 @@ const bondConfig: readonly AbiParameter[] = [{
     { name: "commitment", type: "uint256" }, { name: "xIdMax", type: "uint256" }, { name: "repId", type: "uint256" },
     { name: "ethosMinScore", type: "uint16" }, { name: "ethosTimestamp", type: "uint64" },
     { name: "voucherRewardBps", type: "uint16" }, { name: "xSource", type: "uint8" }, { name: "xTimestamp", type: "uint64" },
+    { name: "revealOnBreak", type: "bool" },
     { name: "burnedRoot", type: "uint256" }, { name: "proof", type: "bytes" },
   ],
 }];
@@ -145,13 +146,14 @@ function ageTier(xIdMax: bigint | null, m: Messages) {
   return years >= 3 ? m.age3y : years >= 1 ? m.age1y : m.age30d;
 }
 
-/** Factory reputationPacked: tier | launches | kept | broken | active | milli-BNB-days kept | milli-BNB vouched kept. */
+/** Factory reputationPacked: tier | launches | kept | broken | active | milli-BNB-days kept | milli-BNB vouched kept
+ *  | kept with the account on the line. */
 function unpackReputation(p: bigint | null) {
   if (p === null) return null;
   const take = (shift: bigint, bits: bigint) => (p >> shift) & ((1n << bits) - 1n);
   return {
     tier: Number(take(0n, 8n)), launches: take(8n, 32n), kept: take(40n, 32n), broken: take(72n, 32n),
-    active: take(104n, 32n), bnbDaysMilli: take(136n, 64n), vouchedKeptMilli: p >> 200n,
+    active: take(104n, 32n), bnbDaysMilli: take(136n, 48n), vouchedKeptMilli: take(184n, 56n), keptOnTheLine: p >> 240n,
   };
 }
 
@@ -281,7 +283,7 @@ function parseBond(text: string): Bond | null {
 
 const initialForm = {
   name: "", symbol: "", meta: "", target: "3", saleHours: "48", bondPct: "10", lockDays: "30", slashPct: "30",
-  stake: "0.1", noteSize: "1000", epochHours: "24", rewardPct: "10", bond: "",
+  stake: "0.1", noteSize: "1000", epochHours: "24", rewardPct: "10", reveal: "no", bond: "",
 };
 type Form = typeof initialForm;
 
@@ -299,6 +301,7 @@ function draftOf(form: Form) {
     name, symbol, meta: form.meta.trim(), targetRaise, stake, noteSize, bond,
     saleDuration: BigInt(saleHours * 3600), bondBps: bondPct * 100, lockDuration: BigInt(lockDays * 86400),
     slashBps: slashPct * 100, epochLength: BigInt(epochHours * 3600), voucherRewardBps: rewardPct * 100,
+    revealOnBreak: form.reveal === "yes",
   };
 }
 
@@ -349,6 +352,7 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
         xIdMax: BigInt(draft.bond.xIdMax), repId: BigInt(draft.bond.repId),
         ethosMinScore: draft.bond.ethosMinScore, ethosTimestamp: BigInt(draft.bond.ethosTimestamp),
         voucherRewardBps: draft.voucherRewardBps, xSource: draft.bond.xSource, xTimestamp: BigInt(draft.bond.xTimestamp),
+        revealOnBreak: draft.revealOnBreak,
         burnedRoot: BigInt(draft.bond.burnedRoot), proof: draft.bond.proof,
       }]);
       if (!configuration) { setError(m.prepareError); return; }
@@ -430,6 +434,11 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
             <Field label={m.lockDays}><input value={f.lockDays} inputMode="numeric" style={input} onChange={e => update("lockDays", e.target.value)} /></Field>
             <Field label={m.slashPct} hint={m.slashPctHint}><input value={f.slashPct} inputMode="numeric" style={input} onChange={e => update("slashPct", e.target.value)} /></Field>
             <Field label={m.rewardPct} hint={m.rewardPctHint}><input value={f.rewardPct} inputMode="numeric" style={input} onChange={e => update("rewardPct", e.target.value)} /></Field>
+            <label style={{ display: "flex", gap: 10, alignItems: "flex-start", minHeight: 44, cursor: "pointer" }}>
+              <input type="checkbox" checked={f.reveal === "yes"} style={{ width: 22, height: 22, marginTop: 2 }}
+                onChange={e => update("reveal", e.target.checked ? "yes" : "no")} />
+              <span style={{ display: "grid", gap: 4 }}><span style={{ fontWeight: 700, fontSize: 14 }}>{m.revealOpt}</span><span style={muted}>{m.revealOptHint}</span></span>
+            </label>
             <Field label={m.stake} hint={m.stakeHint}><input value={f.stake} inputMode="decimal" style={input} onChange={e => update("stake", e.target.value)} /></Field>
           </div>
           <details style={{ borderBlockStart: `1px solid ${rule}`, paddingBlockStart: 12 }}>
@@ -496,6 +505,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
   const ethosMin = timeline === null ? null : Number((timeline >> 136n) & 0xffffn);
   const rewardBps = timeline === null ? null : (timeline >> 152n) & 0xffffn;
   const noPost = timeline !== null && ((timeline >> 168n) & 0xffn) === 1n;
+  const onTheLine = timeline !== null && ((timeline >> 176n) & 1n) === 1n;
   const now = BigInt(Math.floor(Date.now() / 1000));
   const raiseOpen = phase === 0n && deadline !== null && now < deadline;
   const raiseMissed = (phase === 0n && deadline !== null && now >= deadline) || phase === 4n;
@@ -587,7 +597,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
     finally { lock.current = false; setBusy(false); }
   }
 
-  const story = seal === "broken" ? m.storyBroken : seal === "kept" ? m.storyKept : phase === 1n ? m.storySealed
+  const story = seal === "broken" ? (revealedXId !== null && revealedXId > 0n ? m.storyBroken : m.storyBrokenSealed) : seal === "kept" ? m.storyKept : phase === 1n ? m.storySealed
     : raiseMissed ? m.storyMissed : m.storyRaise;
 
   return (
@@ -604,6 +614,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
                 <Datum label={m.bondTokens}>{tokens(asUnits(s?.bondTokens), m.notYet)}</Datum>
                 <Datum label={m.provenAge}>{ageTier(asUnits(s?.xIdMax), m)}</Datum>
                 <Datum label={m.ethosFloor}>{ethosMin === null ? m.unknown : ethosMin > 0 ? `${m.atLeast} ${ethosMin}` : m.ethosNone}</Datum>
+                <Datum label={m.ifBroken}>{timeline === null ? m.unknown : onTheLine ? m.ifBrokenNamed : m.ifBrokenSealed}</Datum>
                 <Datum label={m.xProof}>{timeline === null ? m.unknown : noPost ? m.xProofSession : m.xProofPost}</Datum>
                 <Datum label={m.voucherReward}>{rewardBps === null ? m.unknown : `${Number(rewardBps) / 100}% · ${tokens(rewardPool, m.unknown)}`}</Datum>
                 <Datum label={m.stake}>{bnb(stakeWei, m.unknown)}</Datum>
@@ -632,6 +643,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
                   <Datum label={m.trackActive}>{rep.active.toString()}</Datum>
                   <Datum label={m.trackBnbDays}>{milli(rep.bnbDaysMilli)}</Datum>
                   <Datum label={m.trackVouchedKept}>{milli(rep.vouchedKeptMilli)} tBNB</Datum>
+                  <Datum label={m.trackOnTheLine}>{rep.keptOnTheLine.toString()}</Datum>
                 </dl>
               )}
               <p style={muted}>{m.tierRule}</p>

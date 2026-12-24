@@ -13,7 +13,7 @@
 //                                                all: a Primus attestation of X's own API for your signed-in
 //                                                session (from devbond/primus/xsession.mjs). No attestation.json
 //                                                is needed then.
-//   node bond.mjs exit-args                      the arguments for earlyExit (this REVEALS the X account)
+//   node bond.mjs exit-args                      the arguments for an early exit (earlyExit REVEALS the X account)
 //
 // Files (all in the working folder, keep bond-identity.json and bond-secret.json private):
 //   bond-identity.json  made once per X account. It picks your 8-word code (post it once, ever) and ties
@@ -27,7 +27,7 @@ import { execFileSync } from "node:child_process";
 import { createPublicClient, http, parseAbi, getAddress, toHex } from "viem";
 import { bscTestnet } from "viem/chains";
 import {
-  newSecret, bondCode, proverInputs, xSessionInputs, domainSeparator, attestationDigest, dateToXIdBound, xIdToDate,
+  newSecret, bondCode, proverInputs, burnTagOf, accountHashOf, xSessionInputs, domainSeparator, attestationDigest, dateToXIdBound, xIdToDate,
   XGENERAL_TYPEHASH,
 } from "./lib.mjs";
 import { recoverAddress } from "viem";
@@ -44,8 +44,8 @@ const read = (f) => JSON.parse(readFileSync(f, "utf8"));
 const client = () => createPublicClient({ chain: bscTestnet, transport: http(RPC) });
 const burnAbi = parseAbi([
   "function burnList() view returns (address)",
-  "function findLow(uint128 xId) view returns (uint32 index, bool listed)",
-  "function witness(uint128 xId) view returns (bool listed, uint32 lowIndex, (uint128 value, uint32 nextIndex, uint128 nextValue) low, uint256[10] path, uint256 currentRoot)",
+  "function findLow(uint128 tag) view returns (uint32 index, bool listed)",
+  "function witness(uint128 tag) view returns (bool listed, uint32 lowIndex, (uint128 value, uint32 nextIndex, uint128 nextValue) low, uint256[10] path, uint256 currentRoot)",
 ]);
 const abi = parseAbi([
   "function oracleKey() view returns (address)",
@@ -126,7 +126,7 @@ if (cmd === "identity" || cmd === "secret") {
   // the burned list: the proof shows this account is not on it (a burned account can't start a fresh record)
   const factory = flag("--factory", FACTORY);
   const bl = await client().readContract({ address: factory, abi: burnAbi, functionName: "burnList" });
-  const [listed, lowIndex, low, path, root] = await client().readContract({ address: bl, abi: burnAbi, functionName: "witness", args: [att.xId] });
+  const [listed, lowIndex, low, path, root] = await client().readContract({ address: bl, abi: burnAbi, functionName: "witness", args: [burnTagOf(att.xId)] });
   if (listed) throw new Error("this X account broke a bond before: it is on the burned list and can't bond again");
   const burned = { lowValue: low.value, lowNextIndex: BigInt(low.nextIndex), lowNextValue: low.nextValue, lowIndex: Number(lowIndex), path: path.map((x) => toHex(x, { size: 32 })), root: toHex(root, { size: 32 }) };
   const r = await proverInputs({ secret, idSecret, ethos, minScore, burned, attestation: xSession ? null : att, signature: a?.signature, xSession, oracle, creator, domainSep: d, xIdMax });
@@ -141,9 +141,13 @@ if (cmd === "identity" || cmd === "secret") {
 } else if (cmd === "exit-args") {
   const a = read("bond-secret.json");
   const { secret } = a;
-  console.log("WARNING: calling earlyExit with these publishes your X account on-chain for good, and burns it for future bonds.\n");
+  console.log("WARNING: either exit burns this X account for future bonds and marks your track record Broken. earlyExit also publishes the account on-chain for good.\n");
   const bl = await client().readContract({ address: flag("--factory", FACTORY), abi: burnAbi, functionName: "burnList" });
-  const [burnLowIndex] = await client().readContract({ address: bl, abi: burnAbi, functionName: "findLow", args: [BigInt(a.xId)] });
+  const burnTag = burnTagOf(a.xId);
+  const [burnLowIndex] = await client().readContract({ address: bl, abi: burnAbi, functionName: "findLow", args: [burnTag] });
+  console.log("earlyExitSealed (the account stays unnamed; only for a launch that did not opt in to reveal on break):");
+  console.log(JSON.stringify({ secret, burnTag: burnTag.toString(), accountHash: accountHashOf(a.xId, a.xHandle), burnLowIndex }, null, 2));
+  console.log("\nearlyExit (REVEALS the X account on-chain):");
   console.log(JSON.stringify({ xHandle: a.xHandle, xId: a.xId, secret, burnLowIndex }, null, 2));
 } else {
   console.log(readFileSync(new URL(import.meta.url)).toString().split("\n").slice(1, 12).join("\n"));

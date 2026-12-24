@@ -98,21 +98,54 @@ fn top31(h: [u8; 32]) -> Field {
     acc
 }
 
-pub fn commitment_of(secret: [u8; 32], x_id: u128, creator: Field, handle_hash: [u8; 32]) -> Field {
+/// The account's tag on the burned list: the first 15 bytes of keccak256(x_id ++ 0xb0). It is the same for
+/// every secret, so a dev who broke a bond can't come back with a new identity, and it names nobody.
+pub fn burn_tag_of(x_id: u128) -> u128 {
     let xb: [u8; 16] = (x_id as Field).to_be_bytes();
+    let mut pre = [0 as u8; 17];
+    for i in 0..16 {
+        pre[i] = xb[i];
+    }
+    pre[16] = 0xb0;
+    let h = keccak256(pre, 17);
+    let mut t: u128 = 0;
+    for i in 0..15 {
+        t = t * 256 + (h[i] as u128);
+    }
+    t
+}
+
+/// keccak256(x_id ++ keccak256(handle)): opens the account in a reveal exit.
+pub fn account_hash_of(x_id: u128, handle_hash: [u8; 32]) -> [u8; 32] {
+    let xb: [u8; 16] = (x_id as Field).to_be_bytes();
+    let mut pre = [0 as u8; 48];
+    for i in 0..16 {
+        pre[i] = xb[i];
+    }
+    for i in 0..32 {
+        pre[16 + i] = handle_hash[i];
+    }
+    keccak256(pre, 48)
+}
+
+/// keccak256(secret ++ creator ++ burn_tag ++ account_hash) >> 8. A sealed exit opens it with the burn tag and
+/// the account hash only, so the account stays unnamed; a reveal exit opens it with the handle and ID.
+pub fn commitment_of(secret: [u8; 32], x_id: u128, creator: Field, handle_hash: [u8; 32]) -> Field {
     let cb: [u8; 20] = creator.to_be_bytes();
+    let tb: [u8; 16] = (burn_tag_of(x_id) as Field).to_be_bytes();
+    let ah = account_hash_of(x_id, handle_hash);
     let mut pre = [0 as u8; 100];
     for i in 0..32 {
         pre[i] = secret[i];
     }
-    for i in 0..16 {
-        pre[32 + i] = xb[i];
-    }
     for i in 0..20 {
-        pre[48 + i] = cb[i];
+        pre[32 + i] = cb[i];
+    }
+    for i in 0..16 {
+        pre[52 + i] = tb[i];
     }
     for i in 0..32 {
-        pre[68 + i] = handle_hash[i];
+        pre[68 + i] = ah[i];
     }
     top31(keccak256(pre, 100))
 }
@@ -263,9 +296,9 @@ fn main(
     // 5. track-record ID for this sealed account
     assert(rep_id_of(id_secret, x_id) == rep_id);
 
-    // 7. not a burned account
+    // 7. not a burned account (checked by its burn tag, which names nobody)
     burned::assert_not_burned(
-        x_id,
+        burn_tag_of(x_id),
         b_low_value,
         b_low_next_index,
         b_low_next_value,

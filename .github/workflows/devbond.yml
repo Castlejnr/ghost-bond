@@ -59,7 +59,7 @@ jobs:
           echo "proof bytes: $(stat -c %s target/proof/proof)" | tee -a "$GITHUB_STEP_SUMMARY"
           # the no-post path (Primus X session, stand-in attestor) against the same verification key
           nargo execute sealed_bond_xs -p Prover_xsession
-          bb prove -b target/sealed_bond.json -w target/sealed_bond_xs.gz -o target/proof_xs -t evm
+          bb prove -b target/sealed_bond.json -w target/sealed_bond_xs.gz -k target/proof/vk -o target/proof_xs -t evm
           bb verify -p target/proof_xs/proof -k target/proof/vk -i target/proof_xs/public_inputs -t evm
           printf '0x%s' "$(xxd -p target/proof_xs/proof | tr -d '\n')" > ../../../contracts/test/devbond/vectors/generated/proof_xsession.hex
           printf '0x%s' "$(xxd -p target/proof_xs/public_inputs | tr -d '\n')" > ../../../contracts/test/devbond/vectors/generated/public_inputs_xsession.hex

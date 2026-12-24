@@ -10,7 +10,7 @@ import {IPortal} from "src/flap/IPortal.sol";
 import {IFlapTriggerServiceLite} from "./interfaces/IFlapTrigger.sol";
 
 interface IBurnList {
-    function burn(uint128 xId, uint32 lowIndex) external returns (bool);
+    function burn(uint128 tag, uint32 lowIndex) external returns (bool);
 }
 
 /// @title SealedBondLauncherFactory
@@ -76,6 +76,7 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         uint256 bnbDaysKept;
         uint256 vouchedKept;
         uint256 vouchedLost;
+        uint32 keptOnTheLine; // kept bonds whose dev chose to have an early exit name the X account
     }
 
     mapping(address launcher => bool) public isLauncher;
@@ -174,25 +175,26 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         emit ReputationUpdated(repId, msg.sender, tierOf(repId));
     }
 
-    function recordKept(uint256 repId, uint256 stake, uint64 lockDuration, uint256 vouched)
+    function recordKept(uint256 repId, uint256 stake, uint64 lockDuration, uint256 vouched, bool onTheLine)
         external
         override
         onlyLauncher
     {
         Reputation storage r = _rep[repId];
         r.kept += 1;
+        if (onTheLine) r.keptOnTheLine += 1;
         if (r.active > 0) r.active -= 1;
         r.bnbDaysKept += (stake * lockDuration) / 1 days;
         r.vouchedKept += vouched;
         emit ReputationUpdated(repId, msg.sender, tierOf(repId));
     }
 
-    function recordBroken(uint256 repId, uint256, uint256 vouched, uint128 xId, uint32 burnLowIndex)
+    function recordBroken(uint256 repId, uint256, uint256 vouched, uint128 burnTag, uint32 burnLowIndex)
         external
         override
         onlyLauncher
     {
-        IBurnList(burnList).burn(xId, burnLowIndex);
+        IBurnList(burnList).burn(burnTag, burnLowIndex);
         Reputation storage r = _rep[repId];
         r.broken += 1;
         if (r.active > 0) r.active -= 1;
@@ -204,26 +206,30 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         return _rep[repId];
     }
 
-    /// @notice New (no kept bond with weight), Proven (kept bonds worth at least 1 BNB-day), Trusted (3+ kept
-    ///         bonds and at least 30 BNB-days, never broken), Burned (broke a bond: the account was revealed).
+    /// @notice Worked out only from bond history written by this factory's own Launchers, never from a list
+    ///         anyone keeps. New (no kept bond with weight), Proven (kept bonds worth at least 1 BNB-day),
+    ///         Trusted (3+ kept bonds and at least 30 BNB-days, at least one of them with the X account itself
+    ///         on the line, never broken), Broken (broke a bond; the account is burned for future bonds).
     function tierOf(uint256 repId) public view returns (uint8) {
         Reputation storage r = _rep[repId];
         if (r.broken > 0) return TIER_BURNED;
-        if (r.kept >= TRUSTED_KEPT && r.bnbDaysKept >= TRUSTED_BNB_DAYS) return TIER_TRUSTED;
+        if (r.kept >= TRUSTED_KEPT && r.bnbDaysKept >= TRUSTED_BNB_DAYS && r.keptOnTheLine >= 1) return TIER_TRUSTED;
         if (r.kept >= 1 && r.bnbDaysKept >= PROVEN_BNB_DAYS) return TIER_PROVEN;
         return TIER_NEW;
     }
 
     /// @notice One uint256 for UIs: tier (bits 0-7) | launches (8-39) | kept (40-71) | broken (72-103)
-    ///         | active (104-135) | bnbDaysKept in milli-BNB-days (136-199) | vouchedKept in milli-BNB (200-255).
+    ///         | active (104-135) | bnbDaysKept in milli-BNB-days (136-183) | vouchedKept in milli-BNB (184-239)
+    ///         | keptOnTheLine (240-255).
     function reputationPacked(uint256 repId) external view override returns (uint256 p) {
         Reputation storage r = _rep[repId];
         uint256 days_ = r.bnbDaysKept / 1e15;
-        if (days_ > type(uint64).max) days_ = type(uint64).max;
+        if (days_ > type(uint48).max) days_ = type(uint48).max;
         uint256 vk = r.vouchedKept / 1e15;
         if (vk > type(uint56).max) vk = type(uint56).max;
         p = uint256(tierOf(repId)) | (uint256(r.launches) << 8) | (uint256(r.kept) << 40) | (uint256(r.broken) << 72)
-            | (uint256(r.active) << 104) | (days_ << 136) | (vk << 200);
+            | (uint256(r.active) << 104) | (days_ << 136) | (vk << 184)
+            | (uint256(r.keptOnTheLine > type(uint16).max ? type(uint16).max : r.keptOnTheLine) << 240);
     }
 
     /// @notice Minimum `msg.value` for `Portal.newLauncher`: salt-lock fee + Trigger fee. Anything above it
@@ -249,7 +255,7 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
     function launcherDataSchema() external pure override returns (LauncherDataSchema memory schema) {
         schema.description =
             "Sealed Dev Bond launch: the dev bonds a sealed, Flap-verified X account with a zero-knowledge proof before the raise opens. The dev's token share is locked until the unlock date; taking it out early reveals the X account on-chain, gives part of it to backers and sends the dev's BNB stake, plus any BNB others vouched, to the Ghost Dividends vault; a kept bond pays vouchers a share of the dev's tokens. Each sealed account builds a track record of bonds kept and broken without being named, and can privately prove an Ethos score floor through a Primus zkTLS attestation. Backers fund the pool; if the target is missed, contributions are refunded.";
-        FieldDescriptor[] memory f = new FieldDescriptor[](21);
+        FieldDescriptor[] memory f = new FieldDescriptor[](22);
         f[0] = FieldDescriptor("name", "string", "Token name", 0);
         f[1] = FieldDescriptor("symbol", "string", "Token symbol", 0);
         f[2] = FieldDescriptor("meta", "metadata", "Token details", 0);
@@ -269,8 +275,9 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         f[16] = FieldDescriptor("voucherRewardBps", "uint16", "Share of dev tokens to vouchers when the bond is kept, bps (0-3000)", 0);
         f[17] = FieldDescriptor("xSource", "uint8", "0 = 8-word code post (Flap X Verifier), 1 = no post (Primus X session)", 0);
         f[18] = FieldDescriptor("xTimestamp", "uint64", "No-post proof: Primus attestation time in ms", 0);
-        f[19] = FieldDescriptor("burnedRoot", "uint256", "Burned-list root the proof was made against (from bond-proof.json)", 0);
-        f[20] = FieldDescriptor("proof", "bytes", "Zero-knowledge bond proof (from bond-proof.json)", 0);
+        f[19] = FieldDescriptor("revealOnBreak", "bool", "Put the X account itself on the line: an early exit names it (needed for Trusted)", 0);
+        f[20] = FieldDescriptor("burnedRoot", "uint256", "Burned-list root the proof was made against (from bond-proof.json)", 0);
+        f[21] = FieldDescriptor("proof", "bytes", "Zero-knowledge bond proof (from bond-proof.json)", 0);
         schema.fields = f;
     }
 }

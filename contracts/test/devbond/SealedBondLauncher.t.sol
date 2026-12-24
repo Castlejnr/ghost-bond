@@ -44,6 +44,8 @@ contract SealedBondLauncherTest is Test {
     uint16 ethosMin;
     uint64 ethosTs;
     uint64 xsTs;
+    uint128 j_burnTag;
+    bytes32 j_accountHash;
     IXGeneralVerifier.XGeneralProof att;
     bytes sig;
 
@@ -61,6 +63,8 @@ contract SealedBondLauncherTest is Test {
         ethosTs = uint64(vm.parseUint(j.readString(".ethosTimestamp")));
         burnedRootVec = uint256(j.readBytes32(".burnedRoot"));
         xsTs = uint64(vm.parseUint(j.readString(".xSessionTimestamp")));
+        j_burnTag = uint128(vm.parseUint(j.readString(".burnTag")));
+        j_accountHash = j.readBytes32(".accountHash");
         hasher = new Poseidon2Hasher();
         att = IXGeneralVerifier.XGeneralProof({
             tweetId: uint128(vm.parseUint(j.readString(".attestation.tweetId"))),
@@ -126,6 +130,13 @@ contract SealedBondLauncherTest is Test {
         c.xIdMax = xIdMax;
         c.repId = repId;
         c.burnedRoot = burnList.root();
+        c.revealOnBreak = revealNext;
+    }
+
+    bool revealNext;
+
+    function _tag(uint128 xId) internal pure returns (uint128) {
+        return uint128(uint256(keccak256(abi.encodePacked(xId, bytes1(0xb0)))) >> 136);
     }
 
     function _newLauncher(SealedBondLauncherFactory f, bytes32 salt, uint256 stake) internal returns (SealedBondLauncher l) {
@@ -573,17 +584,24 @@ contract SealedBondLauncherTest is Test {
         _keptRound(keccak256("r2"), 1 ether, 0);
         assertEq(factory.tierOf(repId), factory.TIER_PROVEN());
         _keptRound(keccak256("r3"), 1 ether, 0);
+        // 3 kept and 90 BNB-days, but none with the X account itself on the line: not Trusted yet
+        assertEq(factory.tierOf(repId), factory.TIER_PROVEN());
+        revealNext = true;
+        _keptRound(keccak256("r3b"), 1 ether, 0);
+        revealNext = false;
+        assertEq(factory.reputationOf(repId).keptOnTheLine, 1);
         assertEq(factory.tierOf(repId), factory.TIER_TRUSTED());
 
         // packed view the launch page reads
         SealedBondLauncher l = _newLauncher(factory, keccak256("r4"), 0);
         uint256 p = l.reputation();
         assertEq(p & 0xff, factory.TIER_TRUSTED());
-        assertEq((p >> 8) & 0xffffffff, 3); // launches (this one hasn't launched yet)
-        assertEq((p >> 40) & 0xffffffff, 3); // kept
+        assertEq((p >> 8) & 0xffffffff, 4); // launches (this one hasn't launched yet)
+        assertEq((p >> 40) & 0xffffffff, 4); // kept
         assertEq((p >> 72) & 0xffffffff, 0); // broken
-        assertEq((p >> 136) & type(uint64).max, 90_000); // 90 BNB-days, in milli
-        assertEq(p >> 200, 500); // 0.5 BNB vouched and returned, in milli
+        assertEq((p >> 136) & type(uint48).max, 120_000); // 120 BNB-days, in milli
+        assertEq((p >> 184) & type(uint56).max, 500); // 0.5 BNB vouched and returned, in milli
+        assertEq(p >> 240, 1); // kept with the account on the line
 
         uint256 t = l.timeline();
         assertEq(t & 0xff, 0);
@@ -599,7 +617,7 @@ contract SealedBondLauncherTest is Test {
 
     function test_reputation_onlyLaunchersWrite() public {
         vm.expectRevert(SealedBondLauncherFactory.NotLauncher.selector);
-        factory.recordKept(repId, 100 ether, 365 days, 0);
+        factory.recordKept(repId, 100 ether, 365 days, 0, true);
         vm.expectRevert(SealedBondLauncherFactory.NotLauncher.selector);
         factory.recordLaunch(repId, 0);
     }
@@ -683,7 +701,7 @@ contract SealedBondLauncherTest is Test {
         vm.startPrank(creator);
         _exit(l, att.xHandle, secret);
         vm.stopPrank();
-        (, bool listed) = burnList.findLow(att.xId);
+        (, bool listed) = burnList.findLow(_tag(att.xId));
         assertTrue(listed, "revealed account is on the burned list");
         assertTrue(burnList.root() != rootBefore);
         assertEq(burnList.count(), 2);
@@ -697,7 +715,7 @@ contract SealedBondLauncherTest is Test {
         portal.newLauncher{value: fee}(address(factory), abi.encode(c));
         vm.stopPrank();
         // the non-membership witness for the burned account no longer exists: its low leaf is itself
-        (bool l2, uint32 lowIndex,,,) = burnList.witness(att.xId);
+        (bool l2, uint32 lowIndex,,,) = burnList.witness(_tag(att.xId));
         assertTrue(l2);
         assertEq(lowIndex, 1);
     }
@@ -721,6 +739,43 @@ contract SealedBondLauncherTest is Test {
         assertEq(n0, 2);
         vm.expectRevert(SealedBondBurnList.AlreadyBound.selector);
         burnList.bind(address(this));
+    }
+
+    // ── the dev's choice: reveal on break, or a sealed break ────────────────
+
+    function test_sealedExit_namesNobody_butCostsTheSame() public {
+        SealedBondLauncher l = _launched(1 ether);
+        address vault = l.vault();
+        bytes32 ah = keccak256(abi.encodePacked(att.xId, keccak256(bytes(att.xHandle))));
+        assertEq(ah, j_accountHash, "account hash matches the CLI");
+        assertEq(_tag(att.xId), j_burnTag, "burn tag matches the CLI");
+        vm.startPrank(creator);
+        vm.expectRevert(SealedBondLauncher.WrongSecret.selector);
+        l.earlyExitSealed(secret, _tag(att.xId) ^ 1, ah, 0); // another account's tag
+        l.earlyExitSealed(secret, _tag(att.xId), ah, 0);
+        vm.stopPrank();
+        assertTrue(l.isBroken());
+        assertEq(l.revealedXId(), 0, "nothing named");
+        assertEq(bytes(l.revealedHandle()).length, 0);
+        assertEq(MockVault(payable(vault)).received(), 1 ether, "stake to holders all the same");
+        assertEq(factory.tierOf(repId), factory.TIER_BURNED(), "sealed record shows Broken");
+        (, bool listed) = burnList.findLow(_tag(att.xId));
+        assertTrue(listed, "account burned for future bonds");
+    }
+
+    function test_revealOnBreak_mustNameTheAccount() public {
+        revealNext = true;
+        SealedBondLauncher l = _launched(1 ether);
+        revealNext = false;
+        assertTrue(l.revealOnBreak());
+        assertEq((l.timeline() >> 176) & 1, 1);
+        bytes32 ah = keccak256(abi.encodePacked(att.xId, keccak256(bytes(att.xHandle))));
+        vm.startPrank(creator);
+        vm.expectRevert(SealedBondLauncher.RevealPromised.selector);
+        l.earlyExitSealed(secret, _tag(att.xId), ah, 0);
+        _exit(l, att.xHandle, secret);
+        vm.stopPrank();
+        assertEq(l.revealedXId(), att.xId);
     }
 
     // ── no-post X proof (Primus X session) ──────────────────────────────────

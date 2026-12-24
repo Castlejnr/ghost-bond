@@ -8,7 +8,9 @@ interface IPoseidon2Lite {
 }
 
 /// @title SealedBondBurnList
-/// @notice X accounts revealed by a broken Sealed Dev Bond, kept in an indexed Merkle tree (depth 10, Poseidon2)
+/// @notice Burn tags of X accounts that broke a Sealed Dev Bond, kept in an indexed Merkle tree (depth 10, Poseidon2).
+///         A tag is the first 15 bytes of keccak256(xId ++ 0xb0): it names nobody, and it is the same for every
+///         A bond proof shows, without naming its account, that its tag is not on the list.
 ///         so a bond proof can show, without naming its account, that the account is not on the list.
 ///         Without this, a dev who broke a bond could reuse the same X account with a new identity secret and
 ///         show up with a fresh "New" track record.
@@ -42,7 +44,7 @@ contract SealedBondBurnList {
     uint256 public rootCursor;
     mapping(uint256 root => bool) public isKnownRoot;
 
-    event Burned(uint128 indexed xId, uint32 index, uint256 root);
+    event Burned(uint128 indexed tag, uint32 index, uint256 root);
 
     error NotFactory();
     error AlreadyBound();
@@ -67,24 +69,24 @@ contract SealedBondBurnList {
         factory = factory_;
     }
 
-    /// @notice Add a revealed account. `lowIndex` is the leaf just below `xId` (see `findLow`). Adding an account
+    /// @notice Add a revealed account. `lowIndex` is the leaf just below `tag` (see `findLow`). Adding an account
     ///         already on the list is a no-op.
-    function burn(uint128 xId, uint32 lowIndex) external returns (bool added) {
+    function burn(uint128 tag, uint32 lowIndex) external returns (bool added) {
         if (msg.sender != factory) revert NotFactory();
-        if (xId == 0) revert ZeroValue();
+        if (tag == 0) revert ZeroValue();
         if (lowIndex >= count) revert BadLowLeaf();
         Leaf memory low = leaves[lowIndex];
-        if (low.value == xId) return false;
-        if (!(low.value < xId && (low.nextValue == 0 || xId < low.nextValue))) revert BadLowLeaf();
+        if (low.value == tag) return false;
+        if (!(low.value < tag && (low.nextValue == 0 || tag < low.nextValue))) revert BadLowLeaf();
         uint32 n = count;
         if (n >= CAPACITY) revert Full();
         count = n + 1;
-        leaves[n] = Leaf({value: xId, nextIndex: low.nextIndex, nextValue: low.nextValue});
-        leaves[lowIndex] = Leaf({value: low.value, nextIndex: n, nextValue: xId});
+        leaves[n] = Leaf({value: tag, nextIndex: low.nextIndex, nextValue: low.nextValue});
+        leaves[lowIndex] = Leaf({value: low.value, nextIndex: n, nextValue: tag});
         _write(lowIndex);
         _write(n);
         _pushRoot();
-        emit Burned(xId, n, root);
+        emit Burned(tag, n, root);
         return true;
     }
 
@@ -118,24 +120,24 @@ contract SealedBondBurnList {
 
     // ── views for the dev tool ───────────────────────────────────────────────
 
-    /// @notice The leaf just below `xId`, and whether `xId` is already on the list.
-    function findLow(uint128 xId) public view returns (uint32 index, bool listed) {
+    /// @notice The leaf just below `tag`, and whether `tag` is already on the list.
+    function findLow(uint128 tag) public view returns (uint32 index, bool listed) {
         uint32 i;
         while (true) {
             Leaf memory lf = leaves[i];
-            if (lf.value == xId) return (i, true);
-            if (lf.nextValue == 0 || xId < lf.nextValue) return (i, false);
+            if (lf.value == tag) return (i, true);
+            if (lf.nextValue == 0 || tag < lf.nextValue) return (i, false);
             i = lf.nextIndex;
         }
     }
 
-    /// @notice Everything the bond proof needs to show `xId` is not on the list, under the current root.
-    function witness(uint128 xId)
+    /// @notice Everything the bond proof needs to show `tag` is not on the list, under the current root.
+    function witness(uint128 tag)
         external
         view
         returns (bool listed, uint32 lowIndex, Leaf memory low, uint256[10] memory path, uint256 currentRoot)
     {
-        (lowIndex, listed) = findLow(xId);
+        (lowIndex, listed) = findLow(tag);
         low = leaves[lowIndex];
         uint256 i = lowIndex;
         for (uint256 l; l < DEPTH; l++) {

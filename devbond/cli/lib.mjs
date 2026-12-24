@@ -36,8 +36,19 @@ export function bondCode(idSecret) {
 }
 
 /** uint256(keccak256(secret ++ uint128 xId ++ address creator ++ keccak256(handle))) >> 8 */
+/** The account's tag on the burned list: first 15 bytes of keccak256(uint128 xId ++ 0xb0). Names nobody. */
+export function burnTagOf(xId) {
+  return BigInt(keccak256(encodePacked(["uint128", "bytes1"], [BigInt(xId), "0xb0"]))) >> 136n;
+}
+
+/** keccak256(uint128 xId ++ keccak256(handle)): opens the account in a reveal exit. */
+export function accountHashOf(xId, handle) {
+  return keccak256(encodePacked(["uint128", "bytes32"], [BigInt(xId), keccak256(toHex(handle))]));
+}
+
+/** keccak256(secret ++ creator ++ uint128 burnTag ++ accountHash) >> 8. */
 export function commitmentOf(secret, xId, creator, handle) {
-  const h = keccak256(encodePacked(["bytes32", "uint128", "address", "bytes32"], [secret, BigInt(xId), getAddress(creator), keccak256(toHex(handle))]));
+  const h = keccak256(encodePacked(["bytes32", "address", "uint128", "bytes32"], [secret, getAddress(creator), burnTagOf(xId), accountHashOf(xId, handle)]));
   return BigInt(h) >> 8n;
 }
 

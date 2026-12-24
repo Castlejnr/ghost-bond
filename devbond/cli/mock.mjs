@@ -6,7 +6,7 @@ import { writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { keccak256, bytesToHex } from "viem";
 import {
-  XGENERAL_TYPES, bondCode, domainSeparator, proverInputs, dateToXIdBound, primusPacked, ETHOS_URL_PREFIX, XSESSION_URL,
+  XGENERAL_TYPES, burnTagOf, accountHashOf, bondCode, domainSeparator, proverInputs, dateToXIdBound, primusPacked, ETHOS_URL_PREFIX, XSESSION_URL,
 } from "./lib.mjs";
 
 const oracle = privateKeyToAccount("0x" + "11".repeat(32));
@@ -70,6 +70,7 @@ const vec = {
   idSecret, repId: hex32(r.repId), burnedRoot: r.burnedRoot,
   ethosAttestor: attestor.address, ethosMinScore: minScore, ethosTimestamp: String(ethosAtt.timestamp),
   xSessionTimestamp: String(xsAtt.timestamp),
+  burnTag: burnTagOf(attestation.xId).toString(), accountHash: accountHashOf(attestation.xId, attestation.xHandle),
 };
 if (r.ethos.attestor !== attestor.address) throw new Error("attestor mismatch");
 writeFileSync(process.argv[5] || "test-vector.json", JSON.stringify(vec, null, 2));
