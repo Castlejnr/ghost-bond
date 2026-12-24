@@ -15,6 +15,10 @@ on:
         description: "X handle(s) for the Ethos lookup (probe: comma separated)"
         required: true
         default: ethos_network
+      options:
+        description: "attest only, for diagnosis: KEY=VALUE env (ALGORITHM, SSL_CIPHER, TEST_URL, TEST_PATH)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -43,7 +47,11 @@ jobs:
         env:
           OPERATOR_KEY: ${{ secrets.OPERATOR_KEY }}
           HANDLE: ${{ inputs.handle }}
-        run: node ethos.mjs attest "$HANDLE"
+          OPTIONS: ${{ inputs.options }}
+        run: |
+          for kv in $OPTIONS; do export "$kv"; done
+          echo "tls certificate of the target:"; echo | openssl s_client -connect api.ethos.network:443 -servername api.ethos.network 2>/dev/null | openssl x509 -noout -text | grep -E "Public Key Algorithm|Signature Algorithm" | head -2
+          node ethos.mjs attest "$HANDLE"
       - uses: actions/upload-artifact@v4
         if: inputs.mode == 'attest'
         with:

@@ -59,15 +59,19 @@ if (cmd === "probe") {
   const attestParams = { address: wallet.address };
   const submitted = await pn.submitTask(attestParams);
   console.log("submitTask:", JSON.stringify(submitted));
-  const requests = [{ url: ethosScoreUrl(handle), method: "GET", header: { "X-Ethos-Client": CLIENT }, body: "" }];
-  const responseResolves = [[{ keyName: "score", parseType: "json", parsePath: "$.score", op: "SHA256_EX" }]];
+  // TEST_URL / TEST_PATH: try another public JSON endpoint to tell a Primus problem from an Ethos one.
+  const url = process.env.TEST_URL || ethosScoreUrl(handle);
+  const path = process.env.TEST_PATH || "$.score";
+  const header = process.env.TEST_URL ? {} : { "X-Ethos-Client": CLIENT };
+  const requests = [{ url, method: "GET", header, body: "" }];
+  const responseResolves = [[{ keyName: "score", parseType: "json", parsePath: path, op: "SHA256_EX" }]];
   const result = await pn.attest({
     ...attestParams, ...submitted, requests, responseResolves,
     sslCipher: process.env.SSL_CIPHER || "ECDHE-ECDSA-AES128-GCM-SHA256", attMode: { algorithmType: process.env.ALGORITHM || "proxytls" }, noProxy: false, getAllJsonResponse: "true",
   }, 5 * 60 * 1000);
   const taskId = result[0].taskId;
   const verified = await pn.verifyAndPollTaskResult({ taskId, reportTxHash: result[0].reportTxHash });
-  const content = pn.getPlainResponse(taskId, 0, "$.score");
+  const content = pn.getPlainResponse(taskId, 0, path);
   const out = {
     verification_type: ["HASH_COMPARISON"],
     public_data: result,
