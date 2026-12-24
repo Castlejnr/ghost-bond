@@ -52,8 +52,8 @@ jobs:
           bb write_solidity_verifier -k target/proof/vk -o target/BondHonkVerifier.sol -t evm
           mkdir -p ../../verifier/src ../../../contracts/test/devbond/vectors/generated
           cp target/BondHonkVerifier.sol ../../verifier/src/BondHonkVerifier.sol
-          echo "0x$(xxd -p target/proof/proof | tr -d '\n')" > ../../../contracts/test/devbond/vectors/generated/proof.hex
-          echo "0x$(xxd -p target/proof/public_inputs | tr -d '\n')" > ../../../contracts/test/devbond/vectors/generated/public_inputs.hex
+          printf '0x%s' "$(xxd -p target/proof/proof | tr -d '\n')" > ../../../contracts/test/devbond/vectors/generated/proof.hex
+          printf '0x%s' "$(xxd -p target/proof/public_inputs | tr -d '\n')" > ../../../contracts/test/devbond/vectors/generated/public_inputs.hex
           echo "proof bytes: $(stat -c %s target/proof/proof)" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: foundry-rs/foundry-toolchain@v1
       - name: Libraries
@@ -66,7 +66,7 @@ jobs:
           ART=out/BondHonkVerifier.sol/HonkVerifier.json
           [ -f "$ART" ] || ART=$(ls -S out/BondHonkVerifier.sol/*.json | head -1)
           echo "verifier artifact: $ART" | tee -a "$GITHUB_STEP_SUMMARY"
-          jq -r '.bytecode.object' "$ART" > ../../contracts/test/devbond/vectors/generated/verifier.bytecode.hex
+          jq -j '.bytecode.object' "$ART" > ../../contracts/test/devbond/vectors/generated/verifier.bytecode.hex
           wc -c ../../contracts/test/devbond/vectors/generated/verifier.bytecode.hex
       - name: Real proof against the generated verifier
         working-directory: contracts
@@ -129,3 +129,27 @@ jobs:
         run: |
           forge test --match-path "test/devbond/fork/*.t.sol" -vv | tee fork.log
           grep -E "PASS|FAIL|launch (OK|refused)" fork.log >> "$GITHUB_STEP_SUMMARY"
+
+  launcher-ui:
+    name: Flap Launcher UI (launcher:check-source)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Flap UI template (main)
+        run: git clone --depth 1 https://github.com/flap-sh/flap-vault-component-template.git "$RUNNER_TEMP/tpl"
+      - name: Install
+        run: yarn install --frozen-lockfile
+        working-directory: ${{ runner.temp }}/tpl
+      - name: Check and package the Sealed Dev Bond Launcher UI
+        working-directory: ${{ runner.temp }}/tpl
+        run: |
+          yarn launcher:check-source "$GITHUB_WORKSPACE/ui/sealed-bond-launcher" | tee check.txt
+          tail -40 check.txt >> "$GITHUB_STEP_SUMMARY"
+          yarn launcher:package "$GITHUB_WORKSPACE/ui/sealed-bond-launcher" "$RUNNER_TEMP/sealed-dev-bond-launcher.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sealed-dev-bond-launcher-zip
+          path: ${{ runner.temp }}/sealed-dev-bond-launcher.zip
