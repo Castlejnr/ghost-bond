@@ -3,8 +3,9 @@ import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 // Sealed Dev Bond: Flap Launcher UI (launcher-config-preview/v1).
 //   LauncherConfig: the dev pastes bond-proof.json (made with devbond/cli), sets the raise and the bond terms,
 //                   and creates the Launcher. The Launcher only exists if the sealed bond proof verifies.
-//   Launcher:       backers see the bond (sealed / kept / broken), contribute, claim and refund; anyone can
-//                   settle a kept bond after the unlock date.
+//   Launcher:       backers see the bond (sealed / kept / broken), the sealed dev's track record across launches
+//                   and the BNB at risk; they contribute, claim, refund and vouch; anyone can settle a kept bond
+//                   after the unlock date.
 
 type Messages = Record<string, string>;
 type Identity = Readonly<{ chainId: number; factoryAddress: string }>;
@@ -15,7 +16,7 @@ type Wallet = Readonly<{
   connect(): void;
   switchChain(): Promise<void>;
 }>;
-type Action = "contribute" | "claim" | "refund" | "settle";
+type Action = "contribute" | "claim" | "refund" | "settle" | "vouch" | "withdrawVouch";
 type Submission = { status: "success" | "pending" | "reverted" | "unverified"; hash: string; launcherAddress?: string };
 type AbiParameter = { name: string; type: string; components?: readonly AbiParameter[] };
 type Host = Readonly<{
@@ -32,10 +33,10 @@ type Host = Readonly<{
 }>;
 type ConfigProps = { context: Readonly<{ identity: Identity; locale: string }>; messages: Messages; host?: Host };
 type Snapshot = Readonly<{
-  phase?: string | null; raised?: string | null; target?: string | null; saleDeadline?: string | null;
-  unlockAt?: string | null; bondTokens?: string | null; backerPool?: string | null; stake?: string | null;
+  timeline?: string | null; raised?: string | null; target?: string | null; reputation?: string | null;
+  vouched?: string | null; bondTokens?: string | null; backerPool?: string | null; stake?: string | null;
   xIdMax?: string | null; revealedXId?: string | null; creator?: string | null; token?: string | null;
-  vault?: string | null; broken?: boolean | null; contributed?: string | null; claimed?: string | null;
+  vault?: string | null; contributed?: string | null; claimed?: string | null; myVouch?: string | null;
 }>;
 type DetailProps = {
   context: Readonly<{ identity: Identity; locale: string; launcherAddress: string | null; snapshot: Snapshot | null }>;
@@ -79,7 +80,8 @@ const bondConfig: readonly AbiParameter[] = [{
     { name: "salt", type: "bytes32" }, { name: "targetRaise", type: "uint256" }, { name: "saleDuration", type: "uint256" },
     { name: "bondBps", type: "uint16" }, { name: "lockDuration", type: "uint64" }, { name: "slashBps", type: "uint16" },
     { name: "noteSize", type: "uint256" }, { name: "epochLength", type: "uint256" },
-    { name: "commitment", type: "uint256" }, { name: "xIdMax", type: "uint256" }, { name: "proof", type: "bytes" },
+    { name: "commitment", type: "uint256" }, { name: "xIdMax", type: "uint256" }, { name: "repId", type: "uint256" },
+    { name: "proof", type: "bytes" },
   ],
 }];
 
@@ -131,6 +133,40 @@ function accountBefore(xIdMax: bigint | null, locale: string, fallback: string) 
   if (xIdMax === null || xIdMax <= 0n) return fallback;
   const ms = (xIdMax >> 22n) + xEpochMs;
   return Intl.DateTimeFormat(locale, { timeZone: "UTC", year: "numeric", month: "long", day: "numeric" }).format(Number(ms));
+}
+
+/** How old the bonded account is proved to be, as a short tier. */
+function ageTier(xIdMax: bigint | null, m: Messages) {
+  if (xIdMax === null || xIdMax <= 0n) return m.unknown;
+  const ms = Number((xIdMax >> 22n) + xEpochMs);
+  const years = (Date.now() - ms) / (365.25 * 864e5);
+  return years >= 3 ? m.age3y : years >= 1 ? m.age1y : m.age30d;
+}
+
+/** Factory reputationPacked: tier | launches | kept | broken | active | milli-BNB-days kept | milli-BNB vouched kept. */
+function unpackReputation(p: bigint | null) {
+  if (p === null) return null;
+  const take = (shift: bigint, bits: bigint) => (p >> shift) & ((1n << bits) - 1n);
+  return {
+    tier: Number(take(0n, 8n)), launches: take(8n, 32n), kept: take(40n, 32n), broken: take(72n, 32n),
+    active: take(104n, 32n), bnbDaysMilli: take(136n, 64n), vouchedKeptMilli: p >> 200n,
+  };
+}
+
+function milli(value: bigint) {
+  return decimal(value, 3);
+}
+
+function TierBadge({ tier, m }: { tier: number; m: Messages }) {
+  const names = [m.tierNew, m.tierProven, m.tierTrusted, m.tierBurned];
+  const colors = [moss, night, "#2f6b3a", wax];
+  const color = colors[tier] ?? moss;
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: 20, border: `1px solid ${color}`, color, fontWeight: 800, fontSize: 13 }}>
+      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill={color} /></svg>
+      {names[tier] ?? m.unknown}
+    </span>
+  );
 }
 
 function isHash(value: unknown): value is string {
@@ -216,7 +252,7 @@ function Datum({ label, children }: { label: string; children: ReactNode }) {
 }
 
 // ── bond-proof.json from devbond/cli ──────────────────────────────────────
-type Bond = { creator: string; commitment: string; xIdMax: string; proof: string };
+type Bond = { creator: string; commitment: string; xIdMax: string; repId: string; proof: string };
 
 function parseBond(text: string): Bond | null {
   try {
@@ -224,10 +260,11 @@ function parseBond(text: string): Bond | null {
     const creator = typeof j.creator === "string" ? j.creator : "";
     const commitment = typeof j.commitment === "string" ? j.commitment : "";
     const xIdMax = typeof j.xIdMax === "string" ? j.xIdMax : "";
+    const repId = typeof j.repId === "string" ? j.repId : "";
     const proof = typeof j.proof === "string" ? j.proof : "";
-    if (!addressPattern.test(creator) || !hashPattern.test(commitment) || !unsigned.test(xIdMax)) return null;
+    if (!addressPattern.test(creator) || !hashPattern.test(commitment) || !unsigned.test(xIdMax) || !hashPattern.test(repId)) return null;
     if (!/^0x([a-f0-9]{2}){1000,40000}$/i.test(proof)) return null;
-    return { creator: creator.toLowerCase(), commitment, xIdMax, proof };
+    return { creator: creator.toLowerCase(), commitment, xIdMax, repId, proof };
   } catch {
     return null;
   }
@@ -300,7 +337,7 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
         name: draft.name, symbol: draft.symbol, meta: draft.meta, salt, targetRaise: draft.targetRaise,
         saleDuration: draft.saleDuration, bondBps: draft.bondBps, lockDuration: draft.lockDuration, slashBps: draft.slashBps,
         noteSize: draft.noteSize, epochLength: draft.epochLength, commitment: BigInt(draft.bond.commitment),
-        xIdMax: BigInt(draft.bond.xIdMax), proof: draft.bond.proof,
+        xIdMax: BigInt(draft.bond.xIdMax), repId: BigInt(draft.bond.repId), proof: draft.bond.proof,
       }]);
       if (!configuration) { setError(m.prepareError); return; }
       setPrepared({ configuration, account, valueWei: (BigInt(quoted) + draft.stake).toString() });
@@ -357,7 +394,8 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
               onChange={event => update("bond", event.target.value)} />
           </Field>
           {bondTyped && !bond && <p role="alert" style={alert}>{m.bondInvalid}</p>}
-          {bond && <p style={muted}>{m.bondAccountBefore} {accountBefore(asUnits(bond.xIdMax), context.locale, m.unknown)}</p>}
+          {bond && <p style={muted}>{m.bondAccountBefore} {accountBefore(asUnits(bond.xIdMax), context.locale, m.unknown)} · {ageTier(asUnits(bond.xIdMax), m)}</p>}
+          {bond && <p style={muted}>{m.trackId} <span style={mono}>{bond.repId.slice(0, 10)}…{bond.repId.slice(-6)}</span> · {m.trackIdHint}</p>}
           {creatorMismatch && <p role="alert" style={alert}>{m.bondWrongWallet}</p>}
 
           <Divider>{m.tokenSection}</Divider>
@@ -426,6 +464,7 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
 
 export function Launcher({ context, messages: m, host }: DetailProps) {
   const [amount, setAmount] = useState("");
+  const [vouchAmount, setVouchAmount] = useState("");
   const [review, setReview] = useState<{ action: Action; account: string; valueWei?: string } | null>(null);
   const [result, setResult] = useState<{ account: string; action?: Action; receipt: Submission } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -433,14 +472,18 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
   const lock = useRef(false);
   const { launcherAddress, snapshot: s, identity, locale } = context;
 
-  const phase = asUnits(s?.phase); // 0 BONDED (raise open), 1 LAUNCHED (sealed), 2 KEPT, 3 BROKEN, 4 FAILED
+  // timeline = phase | saleDeadline << 8 | unlockAt << 72
+  const timeline = asUnits(s?.timeline);
+  const mask64 = (1n << 64n) - 1n;
+  const phase = timeline === null ? null : timeline & 0xffn; // 0 BONDED (raise open), 1 LAUNCHED (sealed), 2 KEPT, 3 BROKEN, 4 FAILED
   const raised = asUnits(s?.raised), target = asUnits(s?.target);
-  const deadline = asUnits(s?.saleDeadline), unlockAt = asUnits(s?.unlockAt);
+  const deadline = timeline === null ? null : (timeline >> 8n) & mask64;
+  const unlockAt = timeline === null ? null : (timeline >> 72n) & mask64;
   const now = BigInt(Math.floor(Date.now() / 1000));
   const raiseOpen = phase === 0n && deadline !== null && now < deadline;
   const raiseMissed = (phase === 0n && deadline !== null && now >= deadline) || phase === 4n;
   const unlocked = phase === 1n && unlockAt !== null && now >= unlockAt;
-  const seal = phase === 3n || s?.broken === true ? "broken" : phase === 2n ? "kept" : phase === 1n || phase === 0n ? "sealed" : "open";
+  const seal = phase === 3n ? "broken" : phase === 2n ? "kept" : phase === 1n || phase === 0n ? "sealed" : "open";
   const progress = raised !== null && target !== null && target > 0n ? Number((raised * 10_000n) / target) / 100 : null;
   const contributed = asUnits(s?.contributed);
   const claimedTokens = asUnits(s?.claimed);
@@ -448,6 +491,12 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
   const myShare = contributed !== null && backerPool !== null && target !== null && target > 0n ? (contributed * backerPool) / target : null;
   const claimableNow = myShare !== null && claimedTokens !== null ? myShare - claimedTokens : null;
   const revealedXId = asUnits(s?.revealedXId);
+  const rep = unpackReputation(asUnits(s?.reputation));
+  const stakeWei = asUnits(s?.stake), vouchedWei = asUnits(s?.vouched), myVouch = asUnits(s?.myVouch);
+  const atRisk = (phase === 0n || phase === 1n) && stakeWei !== null && vouchedWei !== null ? stakeWei + vouchedWei : null;
+  const vouchOpen = raiseOpen || (phase === 1n && unlockAt !== null && now < unlockAt);
+  const isCreator = !!s?.creator && host?.wallet?.account?.toLowerCase() === s.creator.toLowerCase();
+  const vouchWei = parseAmount(vouchAmount);
 
   const canTransact = identity.chainId === supportedChain && !!host?.wallet && !!host?.submit;
   const account = host?.wallet?.account?.toLowerCase() ?? null;
@@ -462,13 +511,15 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
     claim: { enabled: phase !== null && phase >= 1n && phase <= 3n && claimableNow !== null && claimableNow > 0n, label: m.claim },
     refund: { enabled: raiseMissed && contributed !== null && contributed > 0n, label: m.refund },
     settle: { enabled: unlocked, label: m.settle },
+    vouch: { enabled: vouchOpen && !isCreator && vouchWei !== null && vouchWei > 0n, label: m.vouch },
+    withdrawVouch: { enabled: (phase === 2n || raiseMissed) && myVouch !== null && myVouch > 0n, label: m.withdrawVouch },
   };
-  const ready = (a: Action) => options[a].enabled && !(receipt?.status === "success" && current?.action === a && a !== "contribute");
+  const ready = (a: Action) => options[a].enabled && !(receipt?.status === "success" && current?.action === a && a !== "contribute" && a !== "vouch");
 
   function start(action: Action) {
     if (!canTransact || !account || wrongChain || !ready(action) || waiting || lock.current) return;
     setError(null);
-    setReview({ action, account, ...(action === "contribute" ? { valueWei: inputWei?.toString() } : {}) });
+    setReview({ action, account, ...(action === "contribute" ? { valueWei: inputWei?.toString() } : action === "vouch" ? { valueWei: vouchWei?.toString() } : {}) });
   }
 
   async function confirm() {
@@ -481,7 +532,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
       const r = await host?.submit?.({ kind: "action", action, ...(valueWei === undefined ? {} : { valueWei }) });
       if (r) {
         setResult({ account: review.account, action, receipt: r });
-        if (r.status === "success") { if (action === "contribute") setAmount(""); host?.refresh?.(); }
+        if (r.status === "success") { if (action === "contribute") setAmount(""); if (action === "vouch") setVouchAmount(""); host?.refresh?.(); }
       }
     } catch (cause) {
       setError(errorText(cause, m, m.submitError));
@@ -530,7 +581,9 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
               <dl style={{ ...columns, margin: 0 }}>
                 <Datum label={m.bondAccountBefore}>{accountBefore(asUnits(s?.xIdMax), locale, m.unknown)}</Datum>
                 <Datum label={m.bondTokens}>{tokens(asUnits(s?.bondTokens), m.notYet)}</Datum>
-                <Datum label={m.stake}>{bnb(asUnits(s?.stake), m.unknown)}</Datum>
+                <Datum label={m.provenAge}>{ageTier(asUnits(s?.xIdMax), m)}</Datum>
+                <Datum label={m.stake}>{bnb(stakeWei, m.unknown)}</Datum>
+                {atRisk !== null && <Datum label={m.atRisk}>{bnb(atRisk, m.unknown)}</Datum>}
                 {phase !== null && phase >= 1n && <Datum label={m.unlockAt}>{dateOf(unlockAt, locale, m.unknown)}</Datum>}
               </dl>
               {seal === "broken" && revealedXId !== null && revealedXId > 0n && (
@@ -541,6 +594,24 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
                 </div>
               )}
             </div>
+
+            <section aria-label={m.trackTitle} style={{ border: `1px solid ${rule}`, borderRadius: 13, padding: "clamp(15px, 4vw, 22px)", display: "grid", gap: 10 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                <h3 style={{ margin: 0, fontSize: 17 }}>{m.trackTitle}</h3>
+                {rep && <TierBadge tier={rep.tier} m={m} />}
+              </div>
+              <p style={muted}>{m.trackIntro}</p>
+              {rep && (
+                <dl style={{ ...columns, margin: 0 }}>
+                  <Datum label={m.trackKept}>{rep.kept.toString()}</Datum>
+                  <Datum label={m.trackBroken}>{rep.broken.toString()}</Datum>
+                  <Datum label={m.trackActive}>{rep.active.toString()}</Datum>
+                  <Datum label={m.trackBnbDays}>{milli(rep.bnbDaysMilli)}</Datum>
+                  <Datum label={m.trackVouchedKept}>{milli(rep.vouchedKeptMilli)} tBNB</Datum>
+                </dl>
+              )}
+              <p style={muted}>{m.tierRule}</p>
+            </section>
 
             <div style={{ display: "grid", gap: 6 }}>
               <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
@@ -562,6 +633,8 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
                 {account && (
                   <dl style={{ ...columns, margin: 0 }}>
                     <Datum label={m.myContribution}>{bnb(contributed, m.unknown)}</Datum>
+                    <Datum label={m.myVouch}>{bnb(myVouch, m.unknown)}</Datum>
+                    <Datum label={m.vouchedTotal}>{bnb(vouchedWei, m.unknown)}</Datum>
                     {phase !== null && phase >= 1n && phase <= 3n && <Datum label={m.myTokens}>{tokens(claimableNow, m.unknown)}</Datum>}
                   </dl>
                 )}
@@ -571,11 +644,18 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
                       onChange={e => { setAmount(e.target.value); setReview(null); setError(null); }} />
                   </Field>
                 )}
+                {vouchOpen && !isCreator && (
+                  <Field label={m.vouchAmount} hint={m.vouchHint}>
+                    <input value={vouchAmount} inputMode="decimal" maxLength={26} disabled={busy || waiting} style={input}
+                      onChange={e => { setVouchAmount(e.target.value); setReview(null); setError(null); }} />
+                  </Field>
+                )}
                 {review && (
                   <div style={{ border: `1px solid ${rule}`, borderRadius: 8, padding: 12, display: "grid", gap: 10 }}>
                     <h4 style={{ margin: 0 }}>{options[review.action].label}</h4>
                     {review.action === "contribute" && <p style={muted}>{m.contributeReview}</p>}
                     {review.action === "settle" && <p style={muted}>{m.settleReview}</p>}
+                    {review.action === "vouch" && <p style={muted}>{m.vouchReview}</p>}
                     {review.valueWei && <p style={mono}>{bnb(asUnits(review.valueWei), m.unknown)}</p>}
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                       <button type="button" disabled={busy} style={button(busy)} onClick={() => void confirm()}>{busy ? m.working : m.confirmTransaction}</button>
@@ -587,7 +667,8 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     {!account ? <button type="button" style={button()} onClick={() => host?.wallet?.connect()}>{m.connectWallet}</button>
                       : wrongChain ? <button type="button" disabled={busy} style={button(busy)} onClick={() => void switchChain()}>{m.switchChain}</button>
-                      : (["contribute", "claim", "refund", "settle"] as const).filter(a => a === "contribute" ? raiseOpen : ready(a)).map(a => (
+                      : (["contribute", "vouch", "claim", "refund", "withdrawVouch", "settle"] as const)
+                        .filter(a => a === "contribute" ? raiseOpen : a === "vouch" ? vouchOpen && !isCreator : ready(a)).map(a => (
                         <button key={a} type="button" disabled={busy || !ready(a)} style={button(busy || !ready(a))} onClick={() => start(a)}>{options[a].label}</button>
                       ))}
                   </div>
@@ -603,7 +684,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
             <details style={{ borderBlockStart: `1px solid ${rule}`, paddingBlockStart: 12 }}>
               <summary style={{ fontWeight: 700, cursor: "pointer" }}>{m.howTitle}</summary>
               <ol style={{ margin: "10px 0 0", paddingInlineStart: 20, display: "grid", gap: 6, fontSize: 14 }}>
-                <li>{m.how1}</li><li>{m.how2}</li><li>{m.how3}</li><li>{m.how4}</li><li>{m.howLimit}</li>
+                <li>{m.how1}</li><li>{m.how2}</li><li>{m.how3}</li><li>{m.how4}</li><li>{m.howTrack}</li><li>{m.howVouch}</li><li>{m.howLimit}</li>
               </ol>
             </details>
             <details style={{ borderBlockStart: `1px solid ${rule}`, paddingBlockStart: 12 }}>

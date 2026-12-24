@@ -34,6 +34,7 @@ contract SealedBondLauncherTest is Test {
     bytes32 secret;
     uint256 commitment;
     uint256 xIdMax;
+    uint256 repId;
     IXGeneralVerifier.XGeneralProof att;
     bytes sig;
 
@@ -45,6 +46,7 @@ contract SealedBondLauncherTest is Test {
         secret = j.readBytes32(".secret");
         commitment = uint256(j.readBytes32(".commitment"));
         xIdMax = vm.parseUint(j.readString(".xIdMax"));
+        repId = uint256(j.readBytes32(".repId"));
         att = IXGeneralVerifier.XGeneralProof({
             tweetId: uint128(vm.parseUint(j.readString(".attestation.tweetId"))),
             xHandle: j.readString(".attestation.xHandle"),
@@ -102,6 +104,7 @@ contract SealedBondLauncherTest is Test {
         c = _cfg(salt);
         c.commitment = commitment;
         c.xIdMax = xIdMax;
+        c.repId = repId;
     }
 
     function _newLauncher(SealedBondLauncherFactory f, bytes32 salt, uint256 stake) internal returns (SealedBondLauncher l) {
@@ -113,7 +116,7 @@ contract SealedBondLauncherTest is Test {
     }
 
     function _expect(uint256 c, uint256 max) internal {
-        bytes32[] memory pi = new bytes32[](8);
+        bytes32[] memory pi = new bytes32[](9);
         bytes32 d = MockXVerifier(XVERIFIER).domainSeparator();
         pi[0] = bytes32(c);
         pi[1] = bytes32(uint256(uint160(creator)));
@@ -123,6 +126,7 @@ contract SealedBondLauncherTest is Test {
         pi[5] = bytes32(uint256(TYPEHASH) & type(uint128).max);
         pi[6] = bytes32(uint256(uint160(MockXVerifier(XVERIFIER).oracleKey())));
         pi[7] = bytes32(max);
+        pi[8] = bytes32(repId);
         zk.setExpected(pi);
     }
 
@@ -393,6 +397,166 @@ contract SealedBondLauncherTest is Test {
         vm.warp(l.unlockAt());
         l.settle();
         assertEq(uint256(l.phase()), 2);
+    }
+
+    // ── vouches ─────────────────────────────────────────────────────────────
+
+    function test_vouch_returnedWhenKept() public {
+        SealedBondLauncher l = _bonded(1 ether);
+        vm.startPrank(creator);
+        vm.expectRevert(SealedBondLauncher.CreatorCannotVouch.selector);
+        l.vouch{value: 1 ether}();
+        vm.stopPrank();
+        address carol = address(0xCA201);
+        vm.deal(carol, 5 ether);
+        vm.startPrank(carol);
+        l.vouch{value: 2 ether}();
+        vm.stopPrank();
+        assertEq(l.vouched(), 2 ether);
+        assertEq(l.voucherCount(), 1);
+        assertEq(l.bnbAtRisk(), 3 ether);
+
+        vm.startPrank(alice);
+        l.contribute{value: 2 ether}();
+        l.vouch{value: 0.5 ether}(); // still open after launch, until the unlock date
+        vm.stopPrank();
+        assertEq(l.voucherCount(), 2);
+
+        vm.startPrank(carol);
+        vm.expectRevert(abi.encodeWithSelector(SealedBondLauncher.WrongPhase.selector, SealedBondLauncher.Phase.LAUNCHED));
+        l.withdrawVouch(); // locked while the bond runs
+        vm.stopPrank();
+
+        vm.warp(l.unlockAt());
+        vm.startPrank(carol);
+        vm.expectRevert(SealedBondLauncher.VouchClosed.selector);
+        l.vouch{value: 1 ether}();
+        vm.stopPrank();
+        l.settle();
+        uint256 c0 = carol.balance;
+        vm.startPrank(carol);
+        l.withdrawVouch();
+        vm.expectRevert(SealedBondLauncher.NothingToWithdraw.selector);
+        l.withdrawVouch();
+        vm.stopPrank();
+        assertEq(carol.balance - c0, 2 ether);
+        assertEq(l.bnbAtRisk(), 0);
+    }
+
+    function test_vouch_lostToHoldersWhenBroken() public {
+        SealedBondLauncher l = _launched(1 ether);
+        address carol = address(0xCA201);
+        vm.deal(carol, 5 ether);
+        vm.startPrank(carol);
+        l.vouch{value: 2 ether}();
+        vm.stopPrank();
+        address vault = l.vault();
+        vm.startPrank(creator);
+        _exit(l, att.xHandle, secret);
+        vm.stopPrank();
+        assertEq(MockVault(payable(vault)).received(), 3 ether);
+        vm.startPrank(carol);
+        vm.expectRevert(abi.encodeWithSelector(SealedBondLauncher.WrongPhase.selector, SealedBondLauncher.Phase.BROKEN));
+        l.withdrawVouch();
+        vm.stopPrank();
+        SealedBondLauncherFactory.Reputation memory r = factory.reputationOf(repId);
+        assertEq(r.broken, 1);
+        assertEq(r.vouchedLost, 2 ether);
+        assertEq(factory.tierOf(repId), factory.TIER_BURNED());
+    }
+
+    function test_vouch_returnedWhenRaiseMissed() public {
+        SealedBondLauncher l = _bonded(0);
+        vm.startPrank(alice);
+        l.vouch{value: 1 ether}();
+        vm.stopPrank();
+        vm.warp(block.timestamp + 3 days);
+        vm.startPrank(bob);
+        vm.expectRevert(SealedBondLauncher.VouchClosed.selector);
+        l.vouch{value: 1 ether}();
+        vm.stopPrank();
+        uint256 a0 = alice.balance;
+        vm.startPrank(alice);
+        l.withdrawVouch();
+        vm.stopPrank();
+        assertEq(alice.balance - a0, 1 ether);
+        assertEq(uint256(l.phase()), 4);
+    }
+
+    // ── track record ────────────────────────────────────────────────────────
+
+    function _keptRound(bytes32 salt, uint256 stake, uint256 vouchAmt) internal {
+        SealedBondLauncher l = _newLauncher(factory, salt, stake);
+        if (vouchAmt > 0) {
+            vm.startPrank(bob);
+            l.vouch{value: vouchAmt}();
+            vm.stopPrank();
+        }
+        vm.deal(alice, 10 ether);
+        vm.startPrank(alice);
+        l.contribute{value: 2 ether}();
+        vm.stopPrank();
+        vm.warp(l.unlockAt());
+        l.settle();
+    }
+
+    function test_reputation_buildsAcrossLaunches() public {
+        assertEq(factory.tierOf(repId), factory.TIER_NEW());
+        vm.deal(creator, 100 ether);
+        vm.deal(bob, 100 ether);
+        _keptRound(keccak256("r1"), 1 ether, 0.5 ether); // 1 BNB x 30 days = 30 BNB-days
+        SealedBondLauncherFactory.Reputation memory r = factory.reputationOf(repId);
+        assertEq(r.launches, 1);
+        assertEq(r.kept, 1);
+        assertEq(r.active, 0);
+        assertEq(r.bnbDaysKept, 30 ether);
+        assertEq(r.vouchedKept, 0.5 ether);
+        assertEq(factory.tierOf(repId), factory.TIER_PROVEN());
+
+        _keptRound(keccak256("r2"), 1 ether, 0);
+        assertEq(factory.tierOf(repId), factory.TIER_PROVEN());
+        _keptRound(keccak256("r3"), 1 ether, 0);
+        assertEq(factory.tierOf(repId), factory.TIER_TRUSTED());
+
+        // packed view the launch page reads
+        SealedBondLauncher l = _newLauncher(factory, keccak256("r4"), 0);
+        uint256 p = l.reputation();
+        assertEq(p & 0xff, factory.TIER_TRUSTED());
+        assertEq((p >> 8) & 0xffffffff, 3); // launches (this one hasn't launched yet)
+        assertEq((p >> 40) & 0xffffffff, 3); // kept
+        assertEq((p >> 72) & 0xffffffff, 0); // broken
+        assertEq((p >> 136) & type(uint64).max, 90_000); // 90 BNB-days, in milli
+        assertEq(p >> 200, 500); // 0.5 BNB vouched and returned, in milli
+
+        uint256 t = l.timeline();
+        assertEq(t & 0xff, 0);
+        assertEq((t >> 8) & type(uint64).max, l.saleDeadline());
+    }
+
+    function test_reputation_tinyBondsDontCount() public {
+        // zero stake held for 30 days: kept, but no weight, so still New
+        _keptRound(keccak256("t1"), 0, 0);
+        assertEq(factory.reputationOf(repId).kept, 1);
+        assertEq(factory.tierOf(repId), factory.TIER_NEW());
+    }
+
+    function test_reputation_onlyLaunchersWrite() public {
+        vm.expectRevert(SealedBondLauncherFactory.NotLauncher.selector);
+        factory.recordKept(repId, 100 ether, 365 days, 0);
+        vm.expectRevert(SealedBondLauncherFactory.NotLauncher.selector);
+        factory.recordLaunch(repId, 0);
+    }
+
+    function test_reputation_repIdIsAPublicInput() public {
+        // a proof made for one repId cannot post under another
+        BondConfig memory c = _cfgBond(keccak256("p1"));
+        c.repId = repId + 1;
+        _expect(commitment, xIdMax);
+        uint256 fee = factory.quoteCreationFee();
+        vm.startPrank(creator);
+        vm.expectRevert(SealedBondLauncher.BadBondProof.selector);
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        vm.stopPrank();
     }
 
     function test_description_under4KB() public {

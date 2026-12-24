@@ -5,7 +5,7 @@ import {LibClone} from "solady/utils/LibClone.sol";
 import {UpgradeableBeacon} from "solady/utils/UpgradeableBeacon.sol";
 import {LauncherFactoryBase} from "src/flap/LauncherFactoryBase.sol";
 import {LauncherDataSchema, FieldDescriptor} from "src/flap/IVaultSchemas.sol";
-import {SealedBondLauncher, BondConfig, ISealedBondFactoryConfig} from "./SealedBondLauncher.sol";
+import {SealedBondLauncher, BondConfig, ISealedBondFactoryConfig, ISealedBondReputation} from "./SealedBondLauncher.sol";
 import {IPortal} from "src/flap/IPortal.sol";
 import {IFlapTriggerServiceLite} from "./interfaces/IFlapTrigger.sol";
 
@@ -21,7 +21,11 @@ import {IFlapTriggerServiceLite} from "./interfaces/IFlapTrigger.sol";
 ///           - triggerService:    Flap's Trigger (zero = settle is manual only).
 ///
 ///         Upgrades: Guardian only, through the beacon.
-contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryConfig {
+///
+///         Track record: every Launcher this factory made reports its bond's outcome here, keyed by the sealed
+///         account's `repId` (proved in the bond proof, so nobody else can post under it). Only this factory's
+///         Launchers can write. The record never names the account.
+contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryConfig, ISealedBondReputation {
     address public immutable hub;
     address public immutable guardian;
     address public immutable beacon;
@@ -45,6 +49,38 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
     error OutOfRange(string field);
     error EmptyField();
     error InvalidData();
+    error NotLauncher();
+
+    /// @notice Track record of one sealed account.
+    /// @param launches     bonds that reached launch
+    /// @param kept         bonds held to the unlock date
+    /// @param broken       bonds broken early (each one revealed the account)
+    /// @param active       launched bonds not yet ended
+    /// @param bnbDaysKept  sum of stake x lock days over kept bonds, in wei-days (1e18 = 1 BNB held 1 day)
+    /// @param vouchedKept  BNB others vouched behind kept bonds (returned to them)
+    /// @param vouchedLost  BNB others vouched behind broken bonds (sent to holders)
+    struct Reputation {
+        uint32 launches;
+        uint32 kept;
+        uint32 broken;
+        uint32 active;
+        uint256 bnbDaysKept;
+        uint256 vouchedKept;
+        uint256 vouchedLost;
+    }
+
+    mapping(address launcher => bool) public isLauncher;
+    mapping(uint256 repId => Reputation) internal _rep;
+
+    uint8 public constant TIER_NEW = 0;
+    uint8 public constant TIER_PROVEN = 1;
+    uint8 public constant TIER_TRUSTED = 2;
+    uint8 public constant TIER_BURNED = 3;
+    uint256 public constant PROVEN_BNB_DAYS = 1 ether; // e.g. 0.1 BNB kept for 10 days
+    uint256 public constant TRUSTED_BNB_DAYS = 30 ether; // e.g. 1 BNB kept for 30 days
+    uint32 public constant TRUSTED_KEPT = 3;
+
+    event ReputationUpdated(uint256 indexed repId, address indexed launcher, uint8 tier);
 
     event SealedBondLauncherCreated(address indexed launcher, address indexed creator, bytes32 launchSalt);
     event FlapLauncherImplementationUpgraded(address implementation);
@@ -100,8 +136,72 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         }
 
         launcher = LibClone.deployDeterministicERC1967BeaconProxy(beacon, c.salt);
+        isLauncher[launcher] = true;
         SealedBondLauncher(payable(launcher)).initialize{value: msg.value}(hub, creator, c);
         emit SealedBondLauncherCreated(launcher, creator, c.salt);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Track record
+    // ─────────────────────────────────────────────────────────────────────────
+
+    modifier onlyLauncher() {
+        if (!isLauncher[msg.sender]) revert NotLauncher();
+        _;
+    }
+
+    function recordLaunch(uint256 repId, uint256) external override onlyLauncher {
+        Reputation storage r = _rep[repId];
+        r.launches += 1;
+        r.active += 1;
+        emit ReputationUpdated(repId, msg.sender, tierOf(repId));
+    }
+
+    function recordKept(uint256 repId, uint256 stake, uint64 lockDuration, uint256 vouched)
+        external
+        override
+        onlyLauncher
+    {
+        Reputation storage r = _rep[repId];
+        r.kept += 1;
+        if (r.active > 0) r.active -= 1;
+        r.bnbDaysKept += (stake * lockDuration) / 1 days;
+        r.vouchedKept += vouched;
+        emit ReputationUpdated(repId, msg.sender, tierOf(repId));
+    }
+
+    function recordBroken(uint256 repId, uint256, uint256 vouched) external override onlyLauncher {
+        Reputation storage r = _rep[repId];
+        r.broken += 1;
+        if (r.active > 0) r.active -= 1;
+        r.vouchedLost += vouched;
+        emit ReputationUpdated(repId, msg.sender, tierOf(repId));
+    }
+
+    function reputationOf(uint256 repId) external view returns (Reputation memory) {
+        return _rep[repId];
+    }
+
+    /// @notice New (no kept bond with weight), Proven (kept bonds worth at least 1 BNB-day), Trusted (3+ kept
+    ///         bonds and at least 30 BNB-days, never broken), Burned (broke a bond: the account was revealed).
+    function tierOf(uint256 repId) public view returns (uint8) {
+        Reputation storage r = _rep[repId];
+        if (r.broken > 0) return TIER_BURNED;
+        if (r.kept >= TRUSTED_KEPT && r.bnbDaysKept >= TRUSTED_BNB_DAYS) return TIER_TRUSTED;
+        if (r.kept >= 1 && r.bnbDaysKept >= PROVEN_BNB_DAYS) return TIER_PROVEN;
+        return TIER_NEW;
+    }
+
+    /// @notice One uint256 for UIs: tier (bits 0-7) | launches (8-39) | kept (40-71) | broken (72-103)
+    ///         | active (104-135) | bnbDaysKept in milli-BNB-days (136-199) | vouchedKept in milli-BNB (200-255).
+    function reputationPacked(uint256 repId) external view override returns (uint256 p) {
+        Reputation storage r = _rep[repId];
+        uint256 days_ = r.bnbDaysKept / 1e15;
+        if (days_ > type(uint64).max) days_ = type(uint64).max;
+        uint256 vk = r.vouchedKept / 1e15;
+        if (vk > type(uint56).max) vk = type(uint56).max;
+        p = uint256(tierOf(repId)) | (uint256(r.launches) << 8) | (uint256(r.kept) << 40) | (uint256(r.broken) << 72)
+            | (uint256(r.active) << 104) | (days_ << 136) | (vk << 200);
     }
 
     /// @notice Minimum `msg.value` for `Portal.newLauncher`: salt-lock fee + Trigger fee. Anything above it
@@ -126,8 +226,8 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
 
     function launcherDataSchema() external pure override returns (LauncherDataSchema memory schema) {
         schema.description =
-            "Sealed Dev Bond launch: the dev bonds a sealed, Flap-verified X account with a zero-knowledge proof before the raise opens. The dev's token share is locked until the unlock date; taking it out early reveals the X account on-chain, gives part of it to backers and sends the dev's BNB stake to the Ghost Dividends vault. Backers fund the pool; if the target is missed, contributions are refunded.";
-        FieldDescriptor[] memory f = new FieldDescriptor[](14);
+            "Sealed Dev Bond launch: the dev bonds a sealed, Flap-verified X account with a zero-knowledge proof before the raise opens. The dev's token share is locked until the unlock date; taking it out early reveals the X account on-chain, gives part of it to backers and sends the dev's BNB stake, plus any BNB others vouched, to the Ghost Dividends vault. Each sealed account builds a track record of bonds kept and broken without being named. Backers fund the pool; if the target is missed, contributions are refunded.";
+        FieldDescriptor[] memory f = new FieldDescriptor[](15);
         f[0] = FieldDescriptor("name", "string", "Token name", 0);
         f[1] = FieldDescriptor("symbol", "string", "Token symbol", 0);
         f[2] = FieldDescriptor("meta", "metadata", "Token details", 0);
@@ -141,7 +241,8 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         f[10] = FieldDescriptor("epochLength", "uint256", "Ghost Dividends: epoch length in seconds (600-2592000)", 0);
         f[11] = FieldDescriptor("commitment", "uint256", "Sealed bond commitment (from bond-proof.json)", 0);
         f[12] = FieldDescriptor("xIdMax", "uint256", "Account-age bound (from bond-proof.json)", 0);
-        f[13] = FieldDescriptor("proof", "bytes", "Zero-knowledge bond proof (from bond-proof.json)", 0);
+        f[13] = FieldDescriptor("repId", "uint256", "Sealed track-record ID (from bond-proof.json)", 0);
+        f[14] = FieldDescriptor("proof", "bytes", "Zero-knowledge bond proof (from bond-proof.json)", 0);
         schema.fields = f;
     }
 }

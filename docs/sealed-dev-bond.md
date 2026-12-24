@@ -16,11 +16,23 @@ Anonymous devs are the norm on launchpads, and a dev who dumps their allocation 
 
 There is no key holder, committee or decryption network: breaking the rule and revealing the account are the same transaction.
 
+## Reputation that stays sealed
+
+A bond from a fresh account with nothing to lose means little, so the bond also carries reputation, all without naming the account:
+
+- **Proven account age, chosen by the dev.** The proof can show the account is older than 30 days, 1 year or 3 years. The page shows the tier.
+- **A sealed track record.** The proof fixes a track-record ID, `keccak256(idSecret ++ xId) >> 8`. The dev keeps `idSecret` and reuses it on every launch from the same X account, so every bond adds to one record in the factory: launches, bonds kept, bonds broken, and **BNB-days kept** (stake times lock days, so tiny or short bonds can't farm a record). Only the factory's own Launchers can write to it, and only a proof for that X account can post under that ID. Tiers: **New**, **Proven** (at least 1 BNB-day kept), **Trusted** (3 kept bonds and 30 BNB-days, never broken), **Broke a bond** (that bond already revealed the account).
+- **Slashable vouches.** Anyone but the dev can lock BNB behind a launch until it ends. If the bond is kept or the raise misses, vouchers take it back. If the dev breaks the bond, every vouch goes to holders with the dev's stake. Vouchers share the dev's risk, so a vouch means something. The page shows the total BNB lost if the bond breaks.
+
+This borrows from Ethos (vouches backed by stake, reputation that builds over time) and closes the gap where a voucher loses nothing when the person they vouched for runs a scam.
+
+A track record can only show good history: a dev can start a fresh ID, but then shows as New. A broken bond can't be hidden, because breaking it reveals the account.
+
 **Limit:** the bond covers the dev's bonded share. It can't see tokens the dev buys and sells from other wallets.
 
 ## Privacy
 
-- **Hidden developer identity:** an UltraHonk zero-knowledge proof (Noir) verifies the X Verifier's secp256k1 ECDSA signature over its EIP-712 `XGeneralProof`, keccak-hashes the handle and code inside the circuit, and checks an account-age bound, with only a commitment, the creator wallet, the oracle address, the domain and the age bound public.
+- **Hidden developer identity:** an UltraHonk zero-knowledge proof (Noir) verifies the X Verifier's secp256k1 ECDSA signature over its EIP-712 `XGeneralProof`, keccak-hashes the handle and code inside the circuit, checks an account-age bound and derives the track-record ID, with only a commitment, the creator wallet, the oracle address, the domain, the age bound and the track-record ID public.
 - **Private Vault claims:** the tax and any early-exit penalty are paid to holders by Ghost Dividends, claimed with a ring signature to a fresh wallet.
 
 ## Flap building blocks
@@ -31,14 +43,14 @@ There is no key holder, committee or decryption network: breaking the rule and r
 | Pool Launch Vault (pl-v1) | Ghost Dividends in the VAULT slot, receives tax and the forfeited stake |
 | X Verifier | the oracle attestation the bond proof and the reveal both check |
 | Trigger | schedules the bond's unlock settlement at launch |
-| Flap UI template | Launcher UI (`launcher-config-preview/v1`): creation with the bond, raise, claim, refund, settle |
+| Flap UI template | Launcher UI (`launcher-config-preview/v1`): creation with the bond, track record and tier, BNB at risk, raise, vouch, claim, refund, settle |
 
 ## Pieces
 
 | Path | What |
 |---|---|
 | `contracts/src/devbond/` | Launcher, factory (Guardian-only beacon upgrades), interfaces |
-| `devbond/circuits/sealed_bond/` | Noir circuit (185k gates) |
+| `devbond/circuits/sealed_bond/` | Noir circuit |
 | `devbond/verifier/` | generated UltraHonk verifier (17.6 KB runtime), linked libraries via the CREATE2 deployer |
 | `devbond/cli/` | dev tool: bond secret and tweet line, X Verifier attestation, proof, early-exit arguments |
 | `ui/sealed-bond-launcher/` | Flap Launcher UI |
@@ -46,7 +58,7 @@ There is no key holder, committee or decryption network: breaking the rule and r
 
 ## Tests
 
-- 16 unit tests: bond checked at creation, a proof copied to another wallet is refused, account-age bound, raise and refunds, pro-rata claims, kept bond via Trigger, early exit reveal, slash and stake to the vault, a vault that refuses the stake, Guardian-only upgrades.
+- 23 unit tests: bond checked at creation, a proof copied to another wallet is refused, account-age bound, raise and refunds, pro-rata claims, kept bond via Trigger, early exit reveal, slash and stake to the vault, a vault that refuses the stake, Guardian-only upgrades, vouches returned when kept or when the raise misses and lost to holders when broken, a track record built across three launches up to Trusted, zero-stake bonds that don't count, only Launchers can write the record, and a proof can't post under another track-record ID.
 - A real proof against the generated verifier: verifies, and fails for another creator; creating a Launcher with it costs about 3.2M gas.
 - Fork tests against the live Pool Launch Portal on BNB Testnet: broken bond, kept bond, the full entry with the Ghost vault receiving tax and the forfeited stake, and the smallest raise the Portal accepts.
-- Circuit tamper checks: a wrong commitment, creator, oracle, domain, type hash, tweet, account ID or age bound makes the proof impossible.
+- Circuit tamper checks: a wrong commitment, creator, oracle, domain, type hash, tweet, account ID, age bound, track-record ID or identity secret makes the proof impossible.

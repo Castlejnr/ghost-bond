@@ -53,7 +53,8 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
             return;
         }
         string memory j = vm.readFile("test/devbond/vectors/mock-attestation.json");
-        assertEq(pi.length, 8, "8 public inputs");
+        assertEq(pi.length, 9, "9 public inputs");
+        assertEq(uint256(pi[8]), uint256(j.readBytes32(".repId")), "track record ID");
         assertEq(uint256(pi[0]), uint256(j.readBytes32(".commitment")), "commitment");
         assertEq(address(uint160(uint256(pi[1]))), j.readAddress(".creator"), "creator");
         assertEq(address(uint160(uint256(pi[6]))), j.readAddress(".oracle"), "oracle");
@@ -100,6 +101,7 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
         c.lockDuration = 7 days;
         c.commitment = uint256(j.readBytes32(".commitment"));
         c.xIdMax = vm.parseUint(j.readString(".xIdMax"));
+        c.repId = uint256(j.readBytes32(".repId"));
         c.proof = proof;
         address dev = j.readAddress(".creator");
         vm.deal(dev, 1 ether);

@@ -27,6 +27,7 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
     bytes32 secret;
     uint256 commitment;
     uint256 xIdMax;
+    uint256 repId;
     string handle;
     uint128 tweetId;
     uint128 xId;
@@ -46,6 +47,7 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
         secret = j.readBytes32(".secret");
         commitment = uint256(j.readBytes32(".commitment"));
         xIdMax = vm.parseUint(j.readString(".xIdMax"));
+        repId = uint256(j.readBytes32(".repId"));
         handle = j.readString(".attestation.xHandle");
         tweetId = uint128(vm.parseUint(j.readString(".attestation.tweetId")));
         xId = uint128(vm.parseUint(j.readString(".attestation.xId")));
@@ -57,7 +59,7 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
 
         zk = new MockBondVerifier();
         bytes32 d = MockXVerifier(XVERIFIER).domainSeparator();
-        bytes32[] memory pi = new bytes32[](8);
+        bytes32[] memory pi = new bytes32[](9);
         pi[0] = bytes32(commitment);
         pi[1] = bytes32(uint256(uint160(dev)));
         pi[2] = bytes32(uint256(d) >> 128);
@@ -66,6 +68,7 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
         pi[5] = bytes32(uint256(TYPEHASH) & type(uint128).max);
         pi[6] = bytes32(uint256(uint160(MockXVerifier(XVERIFIER).oracleKey())));
         pi[7] = bytes32(xIdMax);
+        pi[8] = bytes32(repId);
         zk.setExpected(pi);
 
         factory = new SealedBondLauncherFactory(
@@ -99,6 +102,7 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
         c.epochLength = 1 days;
         c.commitment = commitment;
         c.xIdMax = xIdMax;
+        c.repId = repId;
         c.proof = "ok";
     }
 
@@ -152,10 +156,22 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
     function test_fork_keptBond_neverRevealed() public {
         _setUpBond(true);
         SealedBondLauncher l = _create(_config("sealed-kept", 10 ether), 0.2 ether);
+        address carol = address(0xCA201);
+        vm.deal(carol, 1 ether);
+        vm.startPrank(carol);
+        l.vouch{value: 0.3 ether}();
+        vm.stopPrank();
         _fill(l, 10 ether);
         vm.warp(l.unlockAt());
         uint256 before = dev.balance;
         l.settle();
+        vm.startPrank(carol);
+        l.withdrawVouch();
+        vm.stopPrank();
+        assertEq(carol.balance, 1 ether, "vouch returned");
+        SealedBondLauncherFactory.Reputation memory rp = factory.reputationOf(repId);
+        assertEq(rp.kept, 1, "track record: kept");
+        assertEq(rp.vouchedKept, 0.3 ether, "track record: vouch returned");
         assertEq(uint256(l.phase()), 2, "kept");
         assertEq(IERC20(l.token()).balanceOf(dev), l.bondTokens(), "dev got every bonded token");
         assertGe(dev.balance - before, 0.2 ether, "stake returned");
@@ -176,12 +192,18 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
         _generateTaxAndDispatch(l.token());
         assertGt(vault.balance, v0, "tax reached the Ghost vault");
 
+        address carol = address(0xCA201);
+        vm.deal(carol, 1 ether);
+        vm.startPrank(carol);
+        l.vouch{value: 0.4 ether}();
+        vm.stopPrank();
         uint256 v1 = vault.balance;
         (bytes32 r, bytes32 s_, uint8 v) = _split(sig);
         vm.startPrank(dev);
         l.earlyExit(tweetId, handle, xId, v, r, s_, secret);
         vm.stopPrank();
-        assertEq(vault.balance - v1, 0.5 ether, "forfeited stake paid to holders' vault");
+        assertEq(vault.balance - v1, 0.9 ether, "forfeited stake and vouch paid to holders' vault");
+        assertEq(factory.tierOf(repId), factory.TIER_BURNED(), "track record: broke a bond");
         assertEq(l.backerBnbPool(), 0, "nothing stranded");
     }
 

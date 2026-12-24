@@ -12,5 +12,7 @@
   "signature": "0xd88ba379cee959e817fbd159f1a68ae82220a87c889e9a5431a07f978889236e721934934f3c502d109aceb0baef69bbaeb2aa162a034769f53c3b61802edb9d1b",
   "domainSep": "0x853d04a8e4ef3122527c2136d44b21ee338be170a699394ecd8d0cd1a3dd22db",
   "xIdMax": "1874244142494646272",
-  "commitment": "0x00049325a74edee2e6288b66016e303586fa8caed928e8ed2bdcf96b1db1b96d"
+  "commitment": "0x00049325a74edee2e6288b66016e303586fa8caed928e8ed2bdcf96b1db1b96d",
+  "idSecret": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+  "repId": "0x009cf929e91926e2b79364905a16d9c2ceb74a8a3b2c9b694d69bcb9a0151467"
 }

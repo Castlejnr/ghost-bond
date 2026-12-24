@@ -37,6 +37,12 @@ export function commitmentOf(secret, xId, creator) {
   return BigInt(h) >> 8n;
 }
 
+/** uint256(keccak256(idSecret ++ uint128 xId)) >> 8: the sealed account's track-record ID. */
+export function repIdOf(idSecret, xId) {
+  const h = keccak256(encodePacked(["bytes32", "uint128"], [idSecret, BigInt(xId)]));
+  return BigInt(h) >> 8n;
+}
+
 /** EIP-712 domain separator from a domain object (name, version, chainId, verifyingContract). */
 export function domainSeparator(domain) {
   // hashTypedData with an empty message type is not allowed, so compute it directly.
@@ -78,7 +84,7 @@ export function splitHalves(hex32) {
 const SECP_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 
 /** Prover.toml for the circuit. */
-export async function proverInputs({ secret, attestation, signature, creator, domainSep, typeHash = XGENERAL_TYPEHASH, xIdMax }) {
+export async function proverInputs({ secret, idSecret, attestation, signature, creator, domainSep, typeHash = XGENERAL_TYPEHASH, xIdMax }) {
   const a = attestation;
   if (a.substring !== bondSubstring(secret)) throw new Error("attested substring does not match this secret");
   if (a.xHandle !== a.xHandle.toLowerCase()) throw new Error("handle must be lowercase");
@@ -99,6 +105,8 @@ export async function proverInputs({ secret, attestation, signature, creator, do
   const [dHi, dLo] = splitHalves(domainSep);
   const [tHi, tLo] = splitHalves(typeHash);
   const commitment = commitmentOf(secret, a.xId, creator);
+  if (!idSecret) throw new Error("idSecret missing");
+  const repId = repIdOf(idSecret, a.xId);
   const arr = (u8) => "[" + Array.from(u8).map((x) => `"${x}"`).join(", ") + "]";
   const toml = [
     `secret = ${arr(hexToBytes(secret))}`,
@@ -109,6 +117,7 @@ export async function proverInputs({ secret, attestation, signature, creator, do
     `signature = ${arr([...r, ...s])}`,
     `oracle_pub_x = ${arr(pk.slice(0, 32))}`,
     `oracle_pub_y = ${arr(pk.slice(32, 64))}`,
+    `id_secret = ${arr(hexToBytes(idSecret))}`,
     `commitment = "${commitment}"`,
     `creator = "${BigInt(getAddress(creator))}"`,
     `domain_hi = "${dHi}"`,
@@ -117,8 +126,9 @@ export async function proverInputs({ secret, attestation, signature, creator, do
     `type_lo = "${tLo}"`,
     `oracle_addr = "${oracleAddr}"`,
     `x_id_max = "${BigInt(xIdMax)}"`,
+    `rep_id = "${repId}"`,
   ].join("\n") + "\n";
-  return { toml, commitment, oracleAddr: getAddress(toHex(oracleAddr, { size: 20 })), digest };
+  return { toml, commitment, repId, oracleAddr: getAddress(toHex(oracleAddr, { size: 20 })), digest };
 }
 
 /** Approximate account-creation time for an X numeric user ID (snowflake IDs, used since 2013-2016). */

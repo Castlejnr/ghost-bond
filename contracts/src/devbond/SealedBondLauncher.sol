@@ -34,6 +34,9 @@ string constant BOND_SUMMARY_EN =
 /// @param epochLength  Ghost Dividends vault: epoch length in seconds.
 /// @param commitment   keccak256(secret ++ uint128 xId ++ address creator) >> 8, the sealed X account.
 /// @param xIdMax       Account-age bound: the bonded account's numeric ID is below it.
+/// @param repId        keccak256(idSecret ++ uint128 xId) >> 8: the sealed account's track-record ID. The
+///                     dev reuses idSecret across launches, so kept and broken bonds add up under one
+///                     pseudonymous ID without naming the account.
 /// @param proof        UltraHonk proof from circuits/sealed_bond, made by the dev with cli/bond.mjs.
 ///                     No valid sealed bond, no Launcher: it is checked when the Launcher is created.
 struct BondConfig {
@@ -50,6 +53,7 @@ struct BondConfig {
     uint256 epochLength;
     uint256 commitment;
     uint256 xIdMax;
+    uint256 repId;
     bytes proof;
 }
 
@@ -61,6 +65,14 @@ interface ISealedBondFactoryConfig {
     function attestTypeHash() external view returns (bytes32);
     function ghostVaultFactory() external view returns (address);
     function triggerService() external view returns (address);
+}
+
+/// @notice The factory's track-record registry, written only by its own Launchers.
+interface ISealedBondReputation {
+    function recordLaunch(uint256 repId, uint256 stake) external;
+    function recordKept(uint256 repId, uint256 stake, uint64 lockDuration, uint256 vouched) external;
+    function recordBroken(uint256 repId, uint256 stake, uint256 vouched) external;
+    function reputationPacked(uint256 repId) external view returns (uint256);
 }
 
 /// @title SealedBondLauncher
@@ -83,6 +95,12 @@ interface ISealedBondFactoryConfig {
 ///
 ///   There is no key holder and no committee: breaking the rule and revealing are the same transaction.
 ///   Limit (stated in the UI): it cannot see tokens the dev buys or sells from other wallets.
+///
+///   Track record: the proof also fixes `repId`, a pseudonymous ID for the sealed account. The factory keeps
+///   a record per repId (launches, bonds kept, bonds broken, BNB-days kept, vouched BNB returned or lost), so a
+///   dev who keeps bonds builds a visible history while staying sealed.
+///   Vouches: anyone but the dev can lock BNB behind a launch until it ends. Kept: vouchers take it back.
+///   Broken: it goes with the dev's stake to the vault (holders). Vouchers carry the dev's risk with them.
 contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerReceiverLite {
     using SafeTransferLib for address;
 
@@ -125,6 +143,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     // bond
     uint256 public commitment;
     uint256 public xIdMax;
+    uint256 public repId;
     uint256 public stake;
     uint256 internal triggerFeeReserved;
     uint256 public triggerRequestId;
@@ -153,6 +172,11 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     mapping(address account => uint256 amount) public claimed;
     mapping(address account => uint256 amount) public claimedBnb;
 
+    // vouches: BNB others lock behind this launch
+    uint256 public vouched;
+    uint256 public voucherCount;
+    mapping(address account => uint256 amount) public vouches;
+
     event BondPosted(uint256 commitment, uint256 xIdMax, uint256 stake, uint256 saleDeadline);
     event Contributed(address indexed account, uint256 amount);
     event Launched(address indexed token, address indexed pool, address indexed vault, uint64 unlockAt);
@@ -161,6 +185,8 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     event BondKept(uint256 tokens, uint256 stake);
     event BondBroken(string xHandle, uint128 xId, uint128 tweetId, uint256 tokensToDev, uint256 tokensSlashed, uint256 stakeForfeited);
     event TriggerScheduled(uint256 requestId, uint64 executeAfter);
+    event Vouched(address indexed voucher, uint256 amount, uint256 total);
+    event VouchReturned(address indexed voucher, uint256 amount);
 
     error InvalidConfig();
     error WrongPhase(Phase phase);
@@ -182,6 +208,9 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     error BadAttestation();
     error WrongSecret();
     error NotTrigger();
+    error CreatorCannotVouch();
+    error VouchClosed();
+    error NothingToWithdraw();
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -205,9 +234,10 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         symbol = c.symbol;
         meta = c.meta;
 
-        _checkBond(c.commitment, c.xIdMax, c.proof);
+        _checkBond(c.commitment, c.xIdMax, c.repId, c.proof);
         commitment = c.commitment;
         xIdMax = c.xIdMax;
+        repId = c.repId;
 
         uint256 saltFee = IPortal(hub_).SALT_LOCK_FEE();
         uint256 trigFee = triggerFee();
@@ -243,13 +273,13 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     // ─────────────────────────────────────────────────────────────────────────
 
     /// @dev Public inputs, in circuit order: commitment, creator, domain_hi, domain_lo, type_hi, type_lo,
-    ///      oracle_addr, x_id_max. The oracle key is read live from Flap's X Verifier.
-    function _checkBond(uint256 commitment_, uint256 xIdMax_, bytes calldata proof) internal view {
+    ///      oracle_addr, x_id_max, rep_id. The oracle key is read live from Flap's X Verifier.
+    function _checkBond(uint256 commitment_, uint256 xIdMax_, uint256 repId_, bytes calldata proof) internal view {
         if (xIdMax_ > maxXIdForMinAge()) revert AccountTooNew();
         ISealedBondFactoryConfig cfg = _cfg();
         address oracle = IXGeneralVerifier(cfg.xVerifier()).oracleKey();
         if (oracle == address(0)) revert OracleMismatch();
-        bytes32[] memory pi = new bytes32[](8);
+        bytes32[] memory pi = new bytes32[](9);
         bytes32 d = cfg.attestDomain();
         bytes32 t = cfg.attestTypeHash();
         pi[0] = bytes32(commitment_);
@@ -260,6 +290,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         pi[5] = bytes32(uint256(t) & type(uint128).max);
         pi[6] = bytes32(uint256(uint160(oracle)));
         pi[7] = bytes32(xIdMax_);
+        pi[8] = bytes32(repId_);
         if (!IBondProofVerifier(cfg.bondVerifier()).verify(proof, pi)) revert BadBondProof();
     }
 
@@ -338,6 +369,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         unlockAt = uint64(block.timestamp) + lockDuration;
         phase = Phase.LAUNCHED;
         emit Launched(token_, pool_, vault, unlockAt);
+        ISealedBondReputation(factory).recordLaunch(repId, stake);
 
         _scheduleSettle();
     }
@@ -364,6 +396,36 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         token = token_;
         token_.safeTransferFrom(msg.sender, address(this), amount);
         emit FlapDistributionInitialized(token_, amount);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Vouches
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// @notice Lock BNB behind this dev until the bond ends. Open while the raise is open and, after launch,
+    ///         until the unlock date. Kept or missed raise: take it back with `withdrawVouch`. Broken: it goes
+    ///         to the vault (holders) with the dev's stake.
+    function vouch() external payable {
+        if (msg.sender == creator) revert CreatorCannotVouch();
+        if (msg.value == 0) revert ZeroContribution();
+        bool open = (phase == Phase.BONDED && block.timestamp < saleDeadline)
+            || (phase == Phase.LAUNCHED && block.timestamp < unlockAt);
+        if (!open) revert VouchClosed();
+        if (vouches[msg.sender] == 0) voucherCount += 1;
+        vouches[msg.sender] += msg.value;
+        vouched += msg.value;
+        emit Vouched(msg.sender, msg.value, vouched);
+    }
+
+    /// @notice After a kept bond or a missed raise: take your vouch back.
+    function withdrawVouch() external {
+        if (phase == Phase.BONDED && block.timestamp >= saleDeadline && raised < targetRaise) phase = Phase.FAILED;
+        if (phase != Phase.KEPT && phase != Phase.FAILED) revert WrongPhase(phase);
+        uint256 amount = vouches[msg.sender];
+        if (amount == 0) revert NothingToWithdraw();
+        vouches[msg.sender] = 0;
+        _sendBnb(msg.sender, amount);
+        emit VouchReturned(msg.sender, amount);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -399,6 +461,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         uint256 t = bondTokens;
         uint256 s = stake;
         stake = 0;
+        ISealedBondReputation(factory).recordKept(repId, s, lockDuration, vouched);
         token.safeTransfer(creator, t);
         if (s > 0) _sendBnb(creator, s);
         emit BondKept(t, s);
@@ -454,7 +517,11 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         uint256 toDev = bondTokens - slashed;
         backerPool += slashed;
         uint256 st = stake;
+        uint256 vouchLost = vouched;
+        ISealedBondReputation(factory).recordBroken(repId, st, vouchLost);
         stake = 0;
+        // Vouches stay counted in `vouched` for the record; nothing is withdrawable after a break.
+        st += vouchLost;
         if (st > 0) {
             bool ok;
             if (vault != address(0)) (ok,) = vault.call{value: st, gas: 200_000}("");
@@ -474,6 +541,22 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
 
     function isBroken() external view returns (bool) {
         return phase == Phase.BROKEN;
+    }
+
+    /// @notice phase (bits 0-7) | saleDeadline (bits 8-71) | unlockAt (bits 72-135), one read for the UI.
+    function timeline() external view returns (uint256) {
+        return uint256(phase) | (uint256(uint64(saleDeadline)) << 8) | (uint256(unlockAt) << 72);
+    }
+
+    /// @notice The sealed account's track record, packed (see SealedBondLauncherFactory.reputationPacked).
+    function reputation() external view returns (uint256) {
+        return ISealedBondReputation(factory).reputationPacked(repId);
+    }
+
+    /// @notice BNB lost by the dev and vouchers if the bond breaks now.
+    function bnbAtRisk() external view returns (uint256) {
+        if (phase != Phase.BONDED && phase != Phase.LAUNCHED) return 0;
+        return stake + vouched;
     }
 
     function expectedToken() external view returns (address) {

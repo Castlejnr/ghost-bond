@@ -8,7 +8,10 @@
 //   3. commitment == keccak256(secret ++ uint128(xId) ++ address(creator)) >> 8,
 //      binding the sealed account to this launch's creator;
 //   4. xId < x_id_max (X hands out account IDs in increasing order, so this is
-//      an account-age bound: the account existed before the date x_id_max maps to).
+//      an account-age bound: the account existed before the date x_id_max maps to);
+//   5. rep_id == keccak256(id_secret ++ uint128(xId)) >> 8: a pseudonymous ID for the
+//      sealed account that stays the same across launches (the dev keeps id_secret),
+//      so bonds kept and broken add up to a track record without naming the account.
 //
 // The reveal later happens on-chain with the raw attestation: the contract checks it
 // with XGeneralVerifier.verify() and recomputes `commitment` from (secret, xId, creator).
@@ -82,6 +85,18 @@ pub fn commitment_of(secret: [u8; 32], x_id: u128, creator: Field) -> Field {
     top31(keccak256(pre, 68))
 }
 
+pub fn rep_id_of(id_secret: [u8; 32], x_id: u128) -> Field {
+    let xb: [u8; 16] = (x_id as Field).to_be_bytes();
+    let mut pre = [0 as u8; 48];
+    for i in 0..32 {
+        pre[i] = id_secret[i];
+    }
+    for i in 0..16 {
+        pre[32 + i] = xb[i];
+    }
+    top31(keccak256(pre, 48))
+}
+
 pub fn eip712_digest(
     domain: [u8; 32],
     type_hash: [u8; 32],
@@ -124,6 +139,7 @@ fn main(
     signature: [u8; 64],
     oracle_pub_x: [u8; 32],
     oracle_pub_y: [u8; 32],
+    id_secret: [u8; 32],
     // public
     commitment: pub Field,
     creator: pub Field,
@@ -133,6 +149,7 @@ fn main(
     type_lo: pub Field,
     oracle_addr: pub Field,
     x_id_max: pub Field,
+    rep_id: pub Field,
 ) {
     // handle: 1..15 bytes, zero padded
     assert((handle_len >= 1) & (handle_len <= HANDLE_MAX));
@@ -174,4 +191,7 @@ fn main(
     // 4. account-age bound
     x_id_max.assert_max_bit_size::<128>();
     assert(x_id < (x_id_max as u128));
+
+    // 5. track-record ID for this sealed account
+    assert(rep_id_of(id_secret, x_id) == rep_id);
 }

@@ -4,11 +4,16 @@
 //   node bond.mjs secret                         new bond secret + the line to tweet
 //   node bond.mjs attest <tweetId>               ask Flap's X Verifier oracle to attest that tweet (chain 97)
 //   node bond.mjs prove --creator 0x.. --before 2025-01-01
-//                                                build the zero-knowledge bond proof (needs nargo + bb)
+//                                                build the zero-knowledge bond proof (needs nargo + bb).
+//                                                --before sets the account age you prove: an older date
+//                                                (e.g. 1 or 3 years back) shows a stronger age on the page.
 //   node bond.mjs exit-args                      the arguments for earlyExit (this REVEALS the X account)
 //
-// Files (all in the working folder, keep bond-secret.json private, it opens the bond):
-//   bond-secret.json, attestation.json, bond-proof.json
+// Files (all in the working folder, keep bond-secret.json and bond-identity.json private):
+//   bond-secret.json    one per launch, opens this bond
+//   bond-identity.json  made once, reuse it for every launch from the same X account: it ties your
+//                       launches to one sealed track record (bonds kept and broken) without naming you
+//   attestation.json, bond-proof.json
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createPublicClient, http, parseAbi, getAddress, toHex } from "viem";
@@ -60,6 +65,10 @@ if (cmd === "secret") {
   console.log("Post this from the X account you are bonding (the code must appear exactly as written):\n");
   console.log(`Bonding my X account to a Flap launch 🦋 ${bondSubstring(secret)}`);
   console.log("\nThe code says nothing about which launch. You can delete the tweet once it is attested.");
+  if (!existsSync("bond-identity.json")) {
+    writeFileSync("bond-identity.json", JSON.stringify({ idSecret: newSecret() }, null, 2));
+    console.log("\nAlso made bond-identity.json. Keep it and reuse it for later launches: your kept bonds build one sealed track record.");
+  }
 } else if (cmd === "attest") {
   const tweetId = args[1];
   if (!/^\d+$/.test(tweetId || "")) throw new Error("usage: attest <numeric tweet id>");
@@ -79,17 +88,19 @@ if (cmd === "secret") {
   const creator = getAddress(flag("--creator"));
   const before = new Date(flag("--before", new Date(Date.now() - 31 * 864e5).toISOString()));
   const { secret } = read("bond-secret.json");
+  if (!existsSync("bond-identity.json")) writeFileSync("bond-identity.json", JSON.stringify({ idSecret: newSecret() }, null, 2));
+  const { idSecret } = read("bond-identity.json");
   const a = read("attestation.json");
   const att = { tweetId: BigInt(a.tweetId), xHandle: a.xHandle, xId: BigInt(a.xId), substring: a.substring };
   const { d } = flag("--domain") ? { d: flag("--domain") } : await resolveDomain(att, a.signature);
   const xIdMax = dateToXIdBound(before);
-  const r = await proverInputs({ secret, attestation: att, signature: a.signature, creator, domainSep: d, xIdMax });
+  const r = await proverInputs({ secret, idSecret, attestation: att, signature: a.signature, creator, domainSep: d, xIdMax });
   writeFileSync(CIRCUIT + "Prover.toml", r.toml);
   const nargo = process.env.NARGO || "nargo", bb = process.env.BB || "bb";
   execFileSync(nargo, ["execute"], { cwd: CIRCUIT, stdio: "inherit" });
   execFileSync(bb, ["prove", "-b", "target/sealed_bond.json", "-w", "target/sealed_bond.gz", "-o", "target/proof", "--write_vk", "-t", "evm"], { cwd: CIRCUIT, stdio: "inherit" });
   const proof = toHex(readFileSync(CIRCUIT + "target/proof/proof"));
-  const out = { creator, commitment: toHex(r.commitment, { size: 32 }), xIdMax: xIdMax.toString(), accountBefore: before.toISOString(), domain: d, oracle: r.oracleAddr, proof };
+  const out = { creator, commitment: toHex(r.commitment, { size: 32 }), repId: toHex(r.repId, { size: 32 }), xIdMax: xIdMax.toString(), accountBefore: before.toISOString(), domain: d, oracle: r.oracleAddr, proof };
   writeFileSync("bond-proof.json", JSON.stringify(out, null, 2));
   console.log(`Saved bond-proof.json. Paste it into the Sealed Bond app to post the bond (creator ${creator}).`);
 } else if (cmd === "exit-args") {

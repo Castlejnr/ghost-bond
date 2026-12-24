@@ -6,25 +6,79 @@
   "chainId": 97,
   "factoryAddress": "0xe817882fcefeeb73e7570a591de78ca0ebca9ec7",
   "configContract": "launcher-config-preview/v1",
-  "surfaces": ["launcher-config", "launcher-ui"],
+  "surfaces": [
+    "launcher-config",
+    "launcher-ui"
+  ],
   "entry": "Component.tsx",
   "reads": {
-    "phase": { "functionName": "phaseCode", "returns": "uint256" },
-    "raised": { "functionName": "raised", "returns": "uint256" },
-    "target": { "functionName": "targetRaise", "returns": "uint256" },
-    "saleDeadline": { "functionName": "saleDeadline", "returns": "uint256" },
-    "unlockAt": { "functionName": "unlockAt", "returns": "uint256" },
-    "bondTokens": { "functionName": "bondTokens", "returns": "uint256" },
-    "backerPool": { "functionName": "backerPool", "returns": "uint256" },
-    "stake": { "functionName": "stake", "returns": "uint256" },
-    "xIdMax": { "functionName": "xIdMax", "returns": "uint256" },
-    "revealedXId": { "functionName": "revealedXId", "returns": "uint256" },
-    "creator": { "functionName": "creator", "returns": "address" },
-    "token": { "functionName": "token", "returns": "address" },
-    "vault": { "functionName": "vault", "returns": "address" },
-    "broken": { "functionName": "isBroken", "returns": "bool" },
-    "contributed": { "functionName": "contributions", "returns": "uint256", "account": true },
-    "claimed": { "functionName": "claimed", "returns": "uint256", "account": true }
+    "timeline": {
+      "functionName": "timeline",
+      "returns": "uint256"
+    },
+    "raised": {
+      "functionName": "raised",
+      "returns": "uint256"
+    },
+    "target": {
+      "functionName": "targetRaise",
+      "returns": "uint256"
+    },
+    "bondTokens": {
+      "functionName": "bondTokens",
+      "returns": "uint256"
+    },
+    "backerPool": {
+      "functionName": "backerPool",
+      "returns": "uint256"
+    },
+    "stake": {
+      "functionName": "stake",
+      "returns": "uint256"
+    },
+    "xIdMax": {
+      "functionName": "xIdMax",
+      "returns": "uint256"
+    },
+    "revealedXId": {
+      "functionName": "revealedXId",
+      "returns": "uint256"
+    },
+    "creator": {
+      "functionName": "creator",
+      "returns": "address"
+    },
+    "token": {
+      "functionName": "token",
+      "returns": "address"
+    },
+    "vault": {
+      "functionName": "vault",
+      "returns": "address"
+    },
+    "contributed": {
+      "functionName": "contributions",
+      "returns": "uint256",
+      "account": true
+    },
+    "claimed": {
+      "functionName": "claimed",
+      "returns": "uint256",
+      "account": true
+    },
+    "reputation": {
+      "functionName": "reputation",
+      "returns": "uint256"
+    },
+    "vouched": {
+      "functionName": "vouched",
+      "returns": "uint256"
+    },
+    "myVouch": {
+      "functionName": "vouches",
+      "returns": "uint256",
+      "account": true
+    }
   },
   "transactions": {
     "create": true,
@@ -32,7 +86,9 @@
       "contribute": "payable",
       "claim": "nonpayable",
       "refund": "nonpayable",
-      "settle": "nonpayable"
+      "settle": "nonpayable",
+      "vouch": "payable",
+      "withdrawVouch": "nonpayable"
     }
   }
 }

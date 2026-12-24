@@ -17,6 +17,8 @@ const cases = {
   tampered_tweet: [set(good, "tweet_id", '"1"'), false],
   tampered_xid: [set(good, "x_id", '"1"'), false],
   handle_len_zero: [set(good, "handle_len", '"0"'), false],
+  wrong_rep_id: [set(good, "rep_id", '"5"'), false],
+  wrong_id_secret: [set(good, "id_secret", "[" + Array(32).fill('"1"').join(", ") + "]"), false],
 };
 let fail = 0;
 for (const [name, [toml, expect]] of Object.entries(cases)) {
