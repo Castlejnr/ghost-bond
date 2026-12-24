@@ -1,4 +1,4 @@
-// Copy of sdk/ghostRing.ts (Vercel deploys only this folder). Keep in sync.
+// Verify-only subset of sdk/ghostRing.ts (Vercel deploys only this folder). Keep in sync.
 // Ghost Dividends ring signer — plain BigInt arithmetic over BN254 G1, no WASM, no workers.
 // Mirrors contracts/src/GhostRing.sol and the message layout in GhostDividendsVault.
 // Only `viem` is imported (allowed inside Flap Vault UI packages).
@@ -122,8 +122,6 @@ export function hashToCurve(seed: Hex): Point {
 
 const H_DOMAIN = keccak256(new TextEncoder().encode("GhostDividends.H.v1"));
 const CLAIM_DOMAIN = keccak256(new TextEncoder().encode("GhostDividends.claim.v1"));
-const KEY_DOMAIN = keccak256(new TextEncoder().encode("GhostDividends.key.v1"));
-const NONCE_DOMAIN = keccak256(new TextEncoder().encode("GhostDividends.nonce.v1"));
 
 /** Per-epoch base point H_e (the vault also stores it in getEpoch()). */
 export function epochBase(chainId: bigint, vault: Address, epoch: bigint): Point {
@@ -162,70 +160,11 @@ export function claimMessage(
   );
 }
 
-/** Ghost secret for the owner's `index`-th note in `vault`, from one backed-up master secret. */
-export function noteSecret(master: Hex, vault: Address, index: bigint): bigint {
-  for (let ctr = 0n; ; ctr++) {
-    const x =
-      BigInt(
-        keccak256(
-          encodeAbiParameters(
-            [{ type: "bytes32" }, { type: "bytes32" }, { type: "address" }, { type: "uint256" }, { type: "uint256" }],
-            [KEY_DOMAIN, master, vault, index, ctr],
-          ),
-        ),
-      ) % N;
-    if (x !== 0n) return x;
-  }
-}
-
-export const publicKey = (x: bigint): Point => mul(G, x);
-
 function challenge(m: Hex, L: Point, R: Point): bigint {
   return (
     BigInt(keccak256(encodePacked(["bytes32", "uint256", "uint256", "uint256", "uint256"], [m, L.x, L.y, R.x, R.y]))) %
     N
   );
-}
-
-function nonce(x: bigint, m: Hex, tag: bigint): bigint {
-  const v =
-    BigInt(
-      keccak256(
-        encodeAbiParameters(
-          [{ type: "bytes32" }, { type: "uint256" }, { type: "bytes32" }, { type: "uint256" }],
-          [NONCE_DOMAIN, x, m, tag],
-        ),
-      ),
-    ) % N;
-  return v === 0n ? 1n : v;
-}
-
-/** Key image I = x·H_e — the per-epoch nullifier. */
-export const keyImage = (x: bigint, H: Point): Point => mul(H, x);
-
-/**
- * Sign `m` with secret `x` hidden among `ring` public keys. `ring[pi]` must equal x·G.
- * Nonces are derived deterministically from (x, m), so no RNG is needed.
- */
-export function signRing(m: Hex, ring: Point[], pi: number, x: bigint, H: Point): RingSignature {
-  const n = ring.length;
-  if (pi < 0 || pi >= n) throw new Error("signer index out of range");
-  const Pk = mul(G, x);
-  if (Pk.x !== ring[pi].x || Pk.y !== ring[pi].y) throw new Error("secret does not match ring member");
-  const I = mul(H, x);
-  const c: bigint[] = new Array(n);
-  const s: bigint[] = new Array(n);
-  const alpha = nonce(x, m, BigInt(n));
-  c[(pi + 1) % n] = challenge(m, mul(G, alpha), mul(H, alpha));
-  for (let k = 1; k < n; k++) {
-    const i = (pi + k) % n;
-    s[i] = nonce(x, m, BigInt(i) + 1000n);
-    const L = mulAdd(G, s[i], ring[i], c[i]);
-    const R = mulAdd(H, s[i], I, c[i]);
-    c[(i + 1) % n] = challenge(m, L, R);
-  }
-  s[pi] = mod(alpha - c[pi] * x, N);
-  return { c0: c[0], s, keyImage: I };
 }
 
 /** Off-chain verification, identical to GhostRing.verify. */
