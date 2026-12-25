@@ -65,6 +65,10 @@ A sealed break leaves nothing about the account on-chain, so even someone who al
 - **Hidden developer identity:** an UltraHonk zero-knowledge proof (Noir) verifies either the X Verifier's secp256k1 ECDSA signature over its EIP-712 `XGeneralProof` for the 8-word code, or a Reclaim zkTLS claim of X's `verify_credentials` (the circuit rebuilds the claim's canonical request and context from the private ID, handle and counts, keccak-hashes it, and checks the attestor's EIP-191 secp256k1 signature), keccak-hashes the handle inside the circuit, checks an account-age bound, derives the track-record ID and, optionally, verifies a Reclaim claim of the account's Ethos score the same way. Public: a commitment, the creator wallet, the oracle address, the domain, the age bound, the track-record ID, and the Ethos floor, attestor and time.
 - **Private Vault claims:** the tax and any early-exit penalty are paid to holders by Ghost Dividends, claimed with a ring signature to a fresh wallet.
 
+## The bond helper page (a dev tool, not the entry)
+
+Making a bond takes one page. The dev opens the bond helper on a computer, scans a QR code with their phone and signs in to X inside Reclaim's verifier, with nothing to install. The page then makes the bond proof in the dev's own browser, about two minutes on two CPU cores in CI, and hands `bond-proof.json` to the Sealed Bond launch form on Flap. The handle, the X ID and the secrets never leave that browser; our server only signs Reclaim's request and never sees the proof. The page lives outside the Flap mini-app only because Flap's template doesn't allow WebAssembly, which the prover needs. The entry itself is the Flap mini-app and its contracts; the helper page is a tool devs use before launching.
+
 ## Flap building blocks
 
 | Block | Use |
@@ -85,6 +89,7 @@ A sealed break leaves nothing about the account on-chain, so even someone who al
 | `devbond/verifier/` | generated UltraHonk verifier (17.6 KB runtime), linked libraries via the CREATE2 deployer |
 | `devbond/cli/` | dev tool: identity and 8-word code, X Verifier attestation, proof (either path), early-exit arguments |
 | `devbond/reclaim/` | Reclaim zkTLS: the signed-in X session (`xsession.mjs`), the Ethos score (`ethos.mjs`) and a no-secrets probe of the claim format (`probe.mjs`) |
+| `devbond/helper/` (served at `/bond/` on the relayer) | The bond helper page, a tool for devs: scan a Reclaim QR code, sign in to X on the phone, and the bond proof is made in the dev's own browser (noir_js + bb.js) |
 | `ui/sealed-bond-launcher/` | Flap Launcher UI |
 | `devbond/DEPLOYMENTS.md` | BNB Testnet addresses |
 
