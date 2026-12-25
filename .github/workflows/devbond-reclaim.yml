@@ -65,11 +65,23 @@ jobs:
           open("ids.txt","w").write(" ".join(str(p.get("id")) for p in its))
           nxt=(d.get("nextPageCursor") or (d.get("data") or {}).get("nextPageCursor") if isinstance(d.get("data"),dict) else d.get("nextPageCursor")) if isinstance(d,dict) else None
           open("cur.txt","w").write(nxt or "")
-          for p in its: print(json.dumps({k:p.get(k) for k in ("id","title","domain","primaryDataPoint","dataPoints","description")})[:700])
           PY
               for id in $(cat ids.txt); do
                 curl -s -m 30 -H 'accept: application/json' "$B/providers/$id" > one.json
-                python3 -c 'import json;d=json.load(open("one.json"));d=d.get("data",d);s=json.dumps(d);print("== provider",d.get("id"),d.get("title"));import re;print("  urls:",sorted(set(re.findall(r"https://[a-zA-Z0-9./_-]*x\.com[a-zA-Z0-9./_?=&%-]*|https://[a-zA-Z0-9./_-]*twitter\.com[a-zA-Z0-9./_?=&%-]*",s)))[:12]);print("  json:",s[:1500])' || true
+                V=$(python3 -c 'import json;d=json.load(open("one.json"));d=d.get("data",d);v=d.get("latestVersion") or {};print("%s.%s.%s"%(v.get("major"),v.get("minor"),v.get("patch")))')
+                curl -s -m 30 -H 'accept: application/json' "$B/providers/$id/versions/$V" > ver.json
+                python3 - "$id" "$V" <<'PY'
+          import json,sys
+          d=json.load(open("ver.json")); d=d.get("data",d) if isinstance(d,dict) else d
+          print("== provider",sys.argv[1],"v"+sys.argv[2],"|",d.get("initialUrl"),"| ctx",json.dumps(d.get("requiredContext"))[:200])
+          for r in d.get("requests") or []:
+              print("   req", r.get("method"), r.get("url") or r.get("urlPattern"))
+              print("     match", json.dumps(r.get("responseMatches"))[:500])
+              print("     redact", json.dumps(r.get("responseRedactions"))[:700])
+              rest={k:v for k,v in r.items() if k not in ("responseMatches","responseRedactions","url","method")}
+              print("     rest", json.dumps(rest)[:400])
+          if not d.get("requests"): print("   raw", json.dumps(d)[:1500])
+          PY
               done
               CUR=$(cat cur.txt); [ -z "$CUR" ] && break
             done
