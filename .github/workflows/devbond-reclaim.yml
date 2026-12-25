@@ -1,0 +1,48 @@
+name: Sealed Dev Bond Reclaim
+
+# Reclaim Protocol zkTLS proofs for the Sealed Dev Bond. Manual only.
+#   probe: no secrets. Asks Reclaim's public attestor to sign a public Ethos score and prints
+#          the exact claim format and attestor address. The handle should be a public one.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "probe"
+        required: true
+        default: probe
+      handle:
+        description: "public X handle for the Ethos lookup"
+        required: true
+        default: ethos_network
+      engine:
+        description: "zk engine (stwo, snarkjs, gnark)"
+        required: false
+        default: stwo
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: devbond/reclaim
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-audit --no-fund
+      - name: Probe
+        if: inputs.mode == 'probe'
+        env:
+          HANDLE: ${{ inputs.handle }}
+          ENGINE: ${{ inputs.engine }}
+        run: node probe.mjs "$HANDLE" "$ENGINE" 2>&1 | grep -v '"level":[23]0' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: inputs.mode == 'probe'
+        with:
+          name: reclaim-probe
+          path: devbond/reclaim/probe-claim.json
+          retention-days: 7

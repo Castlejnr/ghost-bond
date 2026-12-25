@@ -1,0 +1,10 @@
+{
+  "name": "sealed-bond-reclaim",
+  "private": true,
+  "type": "module",
+  "description": "X account and Ethos score proofs through Reclaim Protocol, for the Sealed Dev Bond",
+  "dependencies": {
+    "@reclaimprotocol/attestor-core": "5.2.0",
+    "ethers": "6.13.4"
+  }
+}
