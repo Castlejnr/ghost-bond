@@ -259,6 +259,7 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
   const [autoRounds, setAutoRounds] = useState("6");
   const [autoQueue, setAutoQueue] = useState<{ epoch: string; kx: string }[] | null>(null);
   const [autoBusy, setAutoBusy] = useState(false);
+  const [autoProgress, setAutoProgress] = useState<string | null>(null);
 
   const [shieldState, setShieldState] = useState<TxButtonState>("idle");
   const [busyNote, setBusyNote] = useState<string | null>(null);
@@ -424,6 +425,15 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
     () => notes.filter((n) => claimableEpoch > 0n && n.activeFrom <= claimableEpoch && n.exitEpoch > claimableEpoch),
     [claimableEpoch, notes],
   );
+
+  // Borrowed from staking dashboards: one number for "what's mine to take now".
+  const claimableMine = myNotes.filter(
+    (n) => n.keyMatches && claimableEpoch > 0n && n.activeFrom <= claimableEpoch && n.exitEpoch > claimableEpoch && usedImages[`${claimableEpoch}-${n.id}`] !== true,
+  ).length;
+  // Borrowed from mixers' "anonymity set": how many notes a claim hides among right now.
+  const hideAmong = Math.min(RING_TARGET, eligibleForClaim.length);
+  const privacyTone = hideAmong >= 12 ? "success" : hideAmong >= 6 ? "warning" : "danger";
+  const privacyLabel = hideAmong >= 12 ? t("states.privacyStrong") : hideAmong >= 6 ? t("states.privacyFair") : t("states.privacyWeak");
 
   const noteCount = Math.max(0, Math.min(20, Number.parseInt(noteCountInput || "0", 10) || 0));
   const shieldAmount = noteSize * BigInt(noteCount);
@@ -654,6 +664,8 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
         const x = noteSecret(master, vault, BigInt(note.index));
         for (let k = 0n; k < BigInt(autoCount); k++) {
           const e = start + k;
+          setAutoProgress(t("states.autoSigning", undefined, { done: String(claims.length + 1), total: String(mine.length * autoCount) }));
+          await new Promise((r) => setTimeout(r, 0)); // let the progress line paint between signatures
           const m = claimMessage(BigInt(context.chainId), vault, e, ring, to, relayerFee);
           const sig = signRing(m, pubs, pos, x, epochBase(BigInt(context.chainId), vault, e));
           claims.push({
@@ -685,6 +697,7 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
       setError(e instanceof Error ? e.message : t("errors.relayFailed"));
     } finally {
       setAutoBusy(false);
+      setAutoProgress(null);
     }
   }
 
@@ -854,6 +867,12 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
               </Button>
             </div>
             <p className="mt-1 text-xs font-medium leading-5 text-[#7c8899]">{t("hints.claim", undefined, { epoch: String(claimableEpoch) })}</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <StatusBadge tone={claimableMine > 0 ? "success" : "neutral"}>
+                {t("states.yoursNow", undefined, { amount: formatTokenAmount(share * BigInt(claimableMine), 18, 6), count: String(claimableMine) })}
+              </StatusBadge>
+              <StatusBadge tone={privacyTone}>{t("states.hideAmong", undefined, { count: String(hideAmong), level: privacyLabel })}</StatusBadge>
+            </div>
 
             <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto]">
               <Input placeholder={t("labels.recipientPlaceholder")} value={recipient} onChange={(e) => setRecipient(e.target.value)} spellCheck={false} />
@@ -867,6 +886,7 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
                 </Button>
               </div>
             </div>
+            <p className="mt-2 text-xs font-medium leading-5 text-[#7c8899]">{t("hints.payoutWallet")}</p>
             {useRelayer ? (
               <p className="mt-2 text-xs font-medium text-[#7c8899]">
                 {relayerFee === null ? t("states.relayerOffline") : t("hints.relayerFee", undefined, { fee: formatTokenAmount(relayerFee, 18, 6) })}
@@ -941,7 +961,9 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
                 </Button>
               </div>
               <p className="mt-2 text-xs font-medium text-[#7c8899]">
-                {myQueued.length > 0
+                {autoProgress
+                  ? autoProgress
+                  : myQueued.length > 0
                   ? t("states.autoQueued", undefined, {
                       count: String(myQueued.length),
                       first: String(myQueued[0].epoch),

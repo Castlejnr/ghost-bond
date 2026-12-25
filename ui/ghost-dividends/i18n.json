@@ -103,7 +103,14 @@
     "states.autoNone": "No automatic claims waiting",
     "notices.autoLinks": "All rounds you sign pay the wallet above, so they can be linked to each other. They still can't be linked to your notes.",
     "notices.fallback": "If our relayer is down, nothing is lost. Every round stays claimable straight from the vault contract with your own wallet, or anyone can send your signed claim for you.",
-    "messages.autoQueued": "{count} claims signed and waiting for their rounds"
+    "messages.autoQueued": "{count} claims signed and waiting for their rounds",
+    "states.yoursNow": "Yours to claim now: {amount} BNB ({count} notes)",
+    "states.hideAmong": "Each claim hides among {count} notes · {level}",
+    "states.privacyStrong": "strong",
+    "states.privacyFair": "fair",
+    "states.privacyWeak": "weak, wait for more holders",
+    "states.autoSigning": "Signing {done} of {total}",
+    "hints.payoutWallet": "Pay out to a wallet that has never touched the one you hold with. A new wallet for each batch, and claiming a while after the round closes, both make you harder to spot."
   },
   "zh": {
     "title": "幽灵分红",
@@ -209,6 +216,13 @@
     "states.autoNone": "没有等待中的自动领取",
     "notices.autoLinks": "你签署的各轮都付到上面的钱包，因此彼此可以被关联，但仍无法关联到你的份额。",
     "notices.fallback": "即使我们的中继停止运行，也不会有损失。每一轮都可以用你自己的钱包直接从金库合约领取，或由任何人代你发送已签名的领取。",
-    "messages.autoQueued": "已签署 {count} 笔领取，等待对应轮次"
+    "messages.autoQueued": "已签署 {count} 笔领取，等待对应轮次",
+    "states.yoursNow": "现在可领取：{amount} BNB（{count} 份）",
+    "states.hideAmong": "每次领取隐藏在 {count} 份之中 · {level}",
+    "states.privacyStrong": "强",
+    "states.privacyFair": "一般",
+    "states.privacyWeak": "弱，建议等待更多持有人",
+    "states.autoSigning": "正在签署第 {done} / {total} 笔",
+    "hints.payoutWallet": "请领取到从未与持仓钱包有过往来的钱包。每批使用新钱包，并在轮次结束一段时间后再领取，更难被识别。"
   }
 }
