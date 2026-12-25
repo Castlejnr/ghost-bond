@@ -82,6 +82,7 @@ jobs:
       - name: Real proof against the generated verifier
         working-directory: contracts
         run: |
+          set -o pipefail
           forge test --match-path "test/devbond/*.t.sol" -vv | tee test.log
           grep -E "PASS|FAIL|SKIP|gas: create|runtime size" test.log >> "$GITHUB_STEP_SUMMARY"
       - name: Commit the generated verifier (deterministic from the circuit) if it changed
@@ -151,6 +152,7 @@ jobs:
       - name: Fork tests
         working-directory: contracts
         run: |
+          set -o pipefail
           forge test --match-path "test/devbond/fork/*.t.sol" -vv | tee fork.log
           grep -E "PASS|FAIL|launch (OK|refused)" fork.log >> "$GITHUB_STEP_SUMMARY"
 

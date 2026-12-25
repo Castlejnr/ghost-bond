@@ -42,7 +42,7 @@ writeFileSync(out, r.toml);
 // name keeps X's own capitals; the circuit lowercases it to compare with the bonded handle.
 const xTimestamp = 1797910000;
 const xSession = await reclaimClaim(canonical(XSESSION_PARAMS), { followers_count: "1250", id_str: attestation.xId.toString(), screen_name: "FlapDev_Test", statuses_count: "3400" }, xTimestamp);
-const rx = await proverInputs({ ...base, attestation: null, signature: null, xSession, oracle: oracle.address, minFollowers: 1000, minPosts: 500 });
+const rx = await proverInputs({ ...base, attestation: null, signature: null, xSession, oracle: oracle.address, minFollowers: 1000, minPosts: 500, ethos, minScore });
 writeFileSync(out.replace(/Prover\.toml$/, "Prover_xsession.toml"), rx.toml);
 if (rx.commitment !== r.commitment) throw new Error("no-post path should seal the same account");
 
