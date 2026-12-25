@@ -7,11 +7,11 @@
 //                                                build the zero-knowledge bond proof (needs nargo + bb).
 //                                                --before sets the account age you prove: an older date
 //                                                (e.g. 1 or 3 years back) shows a stronger age on the page.
-//                                                --ethos ethos-attestation.json --min-score 1200 adds a private
-//                                                Ethos score floor (attestation from devbond/primus/ethos.mjs).
+//                                                --ethos ethos-claim.json --min-score 1200 adds a private
+//                                                Ethos score floor (Reclaim claim from devbond/reclaim/ethos.mjs).
 //                                                --x-session x-session.json proves the X account with no post at
-//                                                all: a Primus attestation of X's own API for your signed-in
-//                                                session (from devbond/primus/xsession.mjs). No attestation.json
+//                                                all: a Reclaim claim of X's own API for your signed-in
+//                                                session (from devbond/reclaim/xsession.mjs). No attestation.json
 //                                                is needed then. With it, --min-followers N and --min-posts N
 //                                                prove the account clears those floors (the counts stay private).
 //   node bond.mjs exit-args                      the arguments for an early exit (earlyExit REVEALS the X account)

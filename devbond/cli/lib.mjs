@@ -58,129 +58,156 @@ export function repIdOf(idSecret, xId) {
   return BigInt(h) >> 8n;
 }
 
-// ── Ethos score through Primus zkTLS (must match circuits/sealed_bond/src/ethos.nr) ──────────────────────
-export const ETHOS_URL_PREFIX = "https://api.ethos.network/api/v2/score/userkey?userkey=service:x.com:username:";
-export const ETHOS_REQ_SUFFIX = "{}GET"; // header ++ method ++ body as the Primus SDK serializes them
-export const ETHOS_RESOLVE = "score" + "json" + "$.score";
-const E = { COND_MAX: 160, ADD_MAX: 512, SCORE_MAX: 4 };
+// ── Reclaim Protocol zkTLS claims (must match circuits/sealed_bond/src/reclaim.nr) ─────────────────────────
+// A Reclaim attestor fetches the page over TLS with the dev, checks the regexes below against what the
+// server returned, and signs (EIP-191) the text
+//   "0x" + keccak256("http\n" + parameters + "\n" + context) + "\n" + owner + "\n" + timestampS + "\n" + epoch
+// where parameters and context are canonical JSON (sorted keys). The circuit rebuilds those strings from the
+// private values, so only the attestor's address, the claim time and the public floors reach the chain.
+export const RECLAIM_ATTESTOR = "0x244897572368Eadf65bfBc5aec98D8e5443a9072"; // Reclaim's public attestor
+export const RECLAIM_ATTESTOR_URL = "wss://attestor.reclaimprotocol.org/ws";
+export const RECLAIM_USER_AGENT = "reclaim/0.0.1";
 const utf8 = (x) => new TextEncoder().encode(x);
-const headerString = (h) => (typeof h === "string" ? h : JSON.stringify(h ?? {}));
 
-/** Primus PrimusZKTLS.encodeAttestation, in JS (bytes that the attestor signs the keccak256 of). */
-export function primusPacked(att) {
-  const reqs = Array.isArray(att.request) ? att.request : [att.request];
-  const reqStr = reqs.map((r) => r.url + headerString(r.header) + r.method + (r.body ?? "")).join("");
-  const rr = Array.isArray(att.responseResolves) ? att.responseResolves : [att.responseResolves];
-  const resStr = rr.flatMap((x) => x.oneUrlResponseResolve ?? x).map((x) => x.keyName + x.parseType + x.parsePath).join("");
-  const ts = new Uint8Array(8);
-  new DataView(ts.buffer).setBigUint64(0, BigInt(att.timestamp));
-  return new Uint8Array([
-    ...hexToBytes(att.recipient), ...hexToBytes(keccak256(toHex(reqStr))), ...hexToBytes(keccak256(toHex(resStr))),
-    ...utf8(att.data), ...utf8(att.attConditions), ...ts, ...utf8(att.additionParams ?? ""),
-  ]);
+/** RFC 8785 style canonical JSON for plain objects, arrays, strings and numbers (what Reclaim signs). */
+export function canonical(v) {
+  if (v === null || typeof v !== "object") return JSON.stringify(v);
+  if (Array.isArray(v)) return "[" + v.map(canonical).join(",") + "]";
+  return "{" + Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => JSON.stringify(k) + ":" + canonical(v[k])).join(",") + "}";
 }
 
-/** Checks a Primus Ethos attestation against the bonded handle and builds the circuit's Ethos inputs. */
-export async function ethosInputs(file, handle, minScore) {
-  const pub = file.public_data[0];
-  const att = pub.attestation;
-  const reqs = Array.isArray(att.request) ? att.request : [att.request];
-  if (reqs.length !== 1) throw new Error("expected one request");
-  const r = reqs[0];
-  if (r.url !== ETHOS_URL_PREFIX + handle) throw new Error(`attestation is for ${r.url}, not the bonded handle @${handle}`);
-  if (headerString(r.header) + r.method + (r.body ?? "") !== ETHOS_REQ_SUFFIX) {
-    throw new Error(`request header/method/body "${headerString(r.header) + r.method + (r.body ?? "")}" differ from the circuit's "${ETHOS_REQ_SUFFIX}"`);
-  }
-  const score = String(file.private_data.find((d) => d.id === "score")?.content ?? "");
-  if (!/^(0|[1-9][0-9]{0,3})$/.test(score)) throw new Error("score content must be 1-4 digits");
-  if (Number(score) < Number(minScore)) throw new Error(`Ethos score ${score} is below ${minScore}`);
-  const sh = createHash("sha256").update(score).digest("hex");
-  if (att.data !== JSON.stringify({ score: sh })) throw new Error(`attested data ${att.data} is not the hashed score`);
-  const cond = utf8(att.attConditions), add = utf8(att.additionParams ?? "");
-  if (cond.length > E.COND_MAX || add.length > E.ADD_MAX) throw new Error("attConditions/additionParams too long for the circuit");
-  const digest = keccak256(bytesToHex(primusPacked(att)));
-  const sigHex = pub.signature ?? pub.signatures?.[0];
-  const pubKey = await recoverPublicKey({ hash: digest, signature: sigHex });
-  const pk = hexToBytes(pubKey).slice(1);
+export const ETHOS_URL_PREFIX = "https://api.ethos.network/api/v2/score/userkey?userkey=service:x.com:username:";
+export const ETHOS_CLIENT = "sealed-dev-bond";
+/** The public request for the Ethos score of an X handle (the handle is lowercase, as bonded). */
+export const ethosParams = (handle) => ({
+  body: "",
+  headers: { "User-Agent": RECLAIM_USER_AGENT, "X-Ethos-Client": ETHOS_CLIENT },
+  method: "GET",
+  responseMatches: [{ type: "regex", value: '"score":(?<score>[0-9]+)' }],
+  responseRedactions: [{ regex: '"score":[0-9]+' }],
+  url: ETHOS_URL_PREFIX + handle,
+});
+
+// No-post X proof: X's own account endpoint for the signed-in session. The session cookies, CSRF token, bearer
+// token and browser user agent travel as Reclaim secret headers, so the public headers are empty.
+export const XSESSION_URL = "https://api.x.com/1.1/account/verify_credentials.json";
+export const XSESSION_PARAMS = {
+  body: "",
+  headers: {},
+  method: "GET",
+  responseMatches: [
+    { type: "regex", value: '"id_str":"(?<id_str>[0-9]+)"' },
+    { type: "regex", value: '"screen_name":"(?<screen_name>[A-Za-z0-9_]+)"' },
+    { type: "regex", value: '"followers_count":(?<followers_count>[0-9]+)' },
+    { type: "regex", value: '"statuses_count":(?<statuses_count>[0-9]+)' },
+  ],
+  responseRedactions: [
+    { regex: '"id_str":"[0-9]+"' },
+    { regex: '"screen_name":"[A-Za-z0-9_]+"' },
+    { regex: '"followers_count":[0-9]+' },
+    { regex: '"statuses_count":[0-9]+' },
+  ],
+  url: XSESSION_URL,
+};
+
+/** Constant pieces of the identifier preimages, shared with gen-reclaim.mjs (Noir globals). */
+export const RECLAIM_PIECES = {
+  X_PRE: "http\n" + canonical(XSESSION_PARAMS) + "\n" + '{"extractedParameters":{"followers_count":"',
+  X_ID: '","id_str":"',
+  X_SCREEN: '","screen_name":"',
+  X_POSTS: '","statuses_count":"',
+  E_PRE: "http\n" + canonical(ethosParams("")).slice(0, -2), // up to "...username:"
+  E_MID: '"}\n{"extractedParameters":{"score":"',
+  PH: '"},"providerHash":"0x',
+  END: '"}',
+};
+
+const SECP_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+const pad = (u8, n) => { const o = new Array(n).fill(0); u8.forEach((b, i) => (o[i] = b)); return o; };
+
+/** The text a Reclaim attestor signs for a claim. */
+export function reclaimSignedText(c) {
+  const ctx = c.context ? canonical(JSON.parse(c.context)) : "";
+  const identifier = keccak256(toHex(`${c.provider}\n${c.parameters}\n${ctx}`)).toLowerCase();
+  if (c.identifier && c.identifier.toLowerCase() !== identifier) throw new Error("claim identifier does not match its parameters and context");
+  return { identifier, text: [identifier, c.owner.toLowerCase(), String(c.timestampS), String(c.epoch)].join("\n") };
+}
+
+/** Checks a Reclaim claim's signature and the shared parts; returns the attestor and the circuit's claim fields. */
+async function claimFields(proof, prefix) {
+  const c = proof.claim ?? proof.claimData;
+  if (c.provider !== "http") throw new Error(`claim provider ${c.provider} is not http`);
+  if (!/^0x[0-9a-f]{40}$/.test(c.owner.toLowerCase())) throw new Error("bad claim owner");
+  if (!/^[0-9]{10}$/.test(String(c.timestampS))) throw new Error("claim time must be 10 digits (seconds)");
+  if (!/^[1-9][0-9]{0,3}$/.test(String(c.epoch))) throw new Error("claim epoch must be 1-4 digits");
+  const ctx = JSON.parse(c.context);
+  if (!/^0x[0-9a-f]{64}$/.test(ctx.providerHash ?? "")) throw new Error("bad providerHash in claim context");
+  const { text } = reclaimSignedText(c);
+  const sigHex = proof.signature ?? proof.signatures?.[0];
+  const msg = utf8(text);
+  const hash = keccak256(new Uint8Array([...utf8(`\x19Ethereum Signed Message:\n${msg.length}`), ...msg]));
+  const pk = hexToBytes(await recoverPublicKey({ hash, signature: sigHex })).slice(1);
   const sig = hexToBytes(sigHex);
   let sBig = BigInt(bytesToHex(sig.slice(32, 64)));
   if (sBig > SECP_N / 2n) sBig = SECP_N - sBig;
-  const pad = (u8, n) => { const o = new Array(n).fill(0); u8.forEach((b, i) => (o[i] = b)); return o; };
   return {
+    ctx,
     attestor: BigInt(keccak256(bytesToHex(pk))) & ((1n << 160n) - 1n),
-    timestamp: BigInt(att.timestamp),
-    score: Number(score),
+    timestamp: BigInt(c.timestampS) * 1000n, // the contract keeps attestation times in ms
     fields: {
-      e_recipient: [...hexToBytes(att.recipient)],
-      e_score: pad(utf8(score), E.SCORE_MAX), e_score_len: utf8(score).length,
-      e_cond: pad(cond, E.COND_MAX), e_cond_len: cond.length,
-      e_addition: pad(add, E.ADD_MAX), e_addition_len: add.length,
-      e_signature: [...sig.slice(0, 32), ...hexToBytes(toHex(sBig, { size: 32 }))],
-      e_pub_x: [...pk.slice(0, 32)], e_pub_y: [...pk.slice(32, 64)],
+      [`${prefix}_owner`]: [...utf8(c.owner.toLowerCase().slice(2))],
+      [`${prefix}_provider_hash`]: [...utf8(ctx.providerHash.slice(2))],
+      [`${prefix}_epoch`]: Number(c.epoch),
+      [`${prefix}_signature`]: [...sig.slice(0, 32), ...hexToBytes(toHex(sBig, { size: 32 }))],
+      [`${prefix}_pub_x`]: [...pk.slice(0, 32)], [`${prefix}_pub_y`]: [...pk.slice(32, 64)],
     },
   };
 }
 
-// ── No-post X proof through Primus (must match circuits/sealed_bond/src/xsession.nr) ─────────────────────
-export const XSESSION_URL = "https://api.x.com/1.1/account/verify_credentials.json";
-const S = { REQ_MAX: 1600, COND_MAX: 200, ADD_MAX: 512 };
+/** Checks a Reclaim claim of Ethos's score for the bonded handle and builds the circuit's Ethos inputs. */
+export async function ethosInputs(proof, handle, minScore) {
+  const c = proof.claim ?? proof.claimData;
+  if (c.parameters !== canonical(ethosParams(handle))) throw new Error(`claim is not the circuit's Ethos request for @${handle}`);
+  const r = await claimFields(proof, "e");
+  const score = String(r.ctx.extractedParameters?.score ?? "");
+  if (Object.keys(r.ctx).join() !== "extractedParameters,providerHash" || Object.keys(r.ctx.extractedParameters).join() !== "score") throw new Error("unexpected claim context");
+  if (!/^(0|[1-9][0-9]{0,3})$/.test(score)) throw new Error("score must be 1-4 digits");
+  if (Number(score) < Number(minScore)) throw new Error(`Ethos score ${score} is below ${minScore}`);
+  return { attestor: r.attestor, timestamp: r.timestamp, score: Number(score), fields: { e_score: pad(utf8(score), 4), e_score_len: score.length, ...r.fields } };
+}
 
-/** Checks a Primus attestation of X's verify_credentials for the signed-in session and builds circuit inputs.
+/** Checks a Reclaim claim of X's verify_credentials for the signed-in session and builds circuit inputs.
  *  Returns the account it proves ({ xId, xHandle }) and the private witness. */
-export async function xSessionInputs(file) {
-  const pub = file.public_data[0];
-  const att = pub.attestation;
-  const reqs = Array.isArray(att.request) ? att.request : [att.request];
-  if (reqs.length !== 1) throw new Error("expected one request");
-  const r = reqs[0];
-  if (r.url !== XSESSION_URL) throw new Error(`attestation is for ${r.url}, not ${XSESSION_URL}`);
-  const reqBytes = utf8(r.url + headerString(r.header) + r.method + (r.body ?? ""));
-  if (reqBytes[utf8(XSESSION_URL).length] !== 123) throw new Error("request headers must serialize as JSON right after the URL");
-  if (reqBytes.length > S.REQ_MAX) throw new Error("request headers too long for the circuit");
-  const idStr = String(file.private_data.find((d) => d.id === "id_str")?.content ?? "");
-  const xHandle = String(file.private_data.find((d) => d.id === "screen_name")?.content ?? "").toLowerCase();
-  const followers = String(file.private_data.find((d) => d.id === "followers_count")?.content ?? "");
-  const posts = String(file.private_data.find((d) => d.id === "statuses_count")?.content ?? "");
+export async function xSessionInputs(proof) {
+  const c = proof.claim ?? proof.claimData;
+  if (c.parameters !== canonical(XSESSION_PARAMS)) throw new Error("claim is not the circuit's X account request");
+  const r = await claimFields(proof, "s");
+  const ex = r.ctx.extractedParameters ?? {};
+  if (Object.keys(r.ctx).join() !== "extractedParameters,providerHash" || Object.keys(ex).join() !== "followers_count,id_str,screen_name,statuses_count") throw new Error("unexpected claim context");
+  const { id_str: idStr, screen_name: screen, followers_count: followers, statuses_count: posts } = ex;
   if (!/^(0|[1-9][0-9]{0,9})$/.test(followers) || !/^(0|[1-9][0-9]{0,9})$/.test(posts)) throw new Error("bad followers_count / statuses_count");
-  if (!/^[1-9][0-9]{0,38}$/.test(idStr) || !/^[a-z0-9_]{1,15}$/.test(xHandle)) throw new Error("bad id_str / screen_name");
-  const sh = (x) => createHash("sha256").update(x).digest("hex");
-  if (att.data !== JSON.stringify({ id_str: sh(idStr), screen_name: sh(xHandle), followers_count: sh(followers), statuses_count: sh(posts) })) throw new Error(`attested data ${att.data} is not the hashed id, handle and counts`);
-  const cond = utf8(att.attConditions), add = utf8(att.additionParams ?? "");
-  if (cond.length > S.COND_MAX || add.length > S.ADD_MAX) throw new Error("attConditions/additionParams too long for the circuit");
-  const digest = keccak256(bytesToHex(primusPacked(att)));
-  const sigHex = pub.signature ?? pub.signatures?.[0];
-  const pk = hexToBytes(await recoverPublicKey({ hash: digest, signature: sigHex })).slice(1);
-  const sig = hexToBytes(sigHex);
-  let sBig = BigInt(bytesToHex(sig.slice(32, 64)));
-  if (sBig > SECP_N / 2n) sBig = SECP_N - sBig;
-  const pad = (u8, n) => { const o = new Array(n).fill(0); u8.forEach((b, i) => (o[i] = b)); return o; };
+  if (!/^[1-9][0-9]{0,19}$/.test(idStr) || !/^[A-Za-z0-9_]{1,15}$/.test(screen)) throw new Error("bad id_str / screen_name");
   return {
-    xId: BigInt(idStr), xHandle, followers: Number(followers), posts: Number(posts),
-    attestor: BigInt(keccak256(bytesToHex(pk))) & ((1n << 160n) - 1n),
-    timestamp: BigInt(att.timestamp),
+    xId: BigInt(idStr), xHandle: screen.toLowerCase(), followers: Number(followers), posts: Number(posts),
+    attestor: r.attestor, timestamp: r.timestamp,
     fields: {
-      s_recipient: [...hexToBytes(att.recipient)],
-      s_req: pad(reqBytes, S.REQ_MAX), s_req_len: reqBytes.length,
-      s_cond: pad(cond, S.COND_MAX), s_cond_len: cond.length,
-      s_addition: pad(add, S.ADD_MAX), s_addition_len: add.length,
-      s_signature: [...sig.slice(0, 32), ...hexToBytes(toHex(sBig, { size: 32 }))],
-      s_pub_x: [...pk.slice(0, 32)], s_pub_y: [...pk.slice(32, 64)],
+      s_screen: pad(utf8(screen), 15),
       s_followers: pad(utf8(followers), 10), s_followers_len: followers.length,
       s_posts: pad(utf8(posts), 10), s_posts_len: posts.length,
+      ...r.fields,
     },
   };
 }
+const CLAIM_EMPTY = (p) => ({
+  [`${p}_owner`]: new Array(40).fill(0), [`${p}_provider_hash`]: new Array(64).fill(0), [`${p}_epoch`]: 0,
+  [`${p}_signature`]: new Array(64).fill(0), [`${p}_pub_x`]: new Array(32).fill(0), [`${p}_pub_y`]: new Array(32).fill(0),
+});
 const XSESSION_EMPTY = {
-  s_recipient: new Array(20).fill(0), s_req: new Array(1600).fill(0), s_req_len: 0, s_cond: new Array(200).fill(0), s_cond_len: 0,
-  s_addition: new Array(512).fill(0), s_addition_len: 0, s_signature: new Array(64).fill(0), s_pub_x: new Array(32).fill(0), s_pub_y: new Array(32).fill(0),
+  s_screen: new Array(15).fill(0),
   s_followers: [48, 0, 0, 0, 0, 0, 0, 0, 0, 0], s_followers_len: 1, s_posts: [48, 0, 0, 0, 0, 0, 0, 0, 0, 0], s_posts_len: 1,
+  ...CLAIM_EMPTY("s"),
 };
-
-const ETHOS_EMPTY = {
-  e_recipient: new Array(20).fill(0), e_score: new Array(4).fill(0), e_score_len: 0,
-  e_cond: new Array(160).fill(0), e_cond_len: 0, e_addition: new Array(512).fill(0), e_addition_len: 0,
-  e_signature: new Array(64).fill(0), e_pub_x: new Array(32).fill(0), e_pub_y: new Array(32).fill(0),
-};
+const ETHOS_EMPTY = { e_score: new Array(4).fill(0), e_score_len: 0, ...CLAIM_EMPTY("e") };
 
 // ── Burned list (must match circuits/sealed_bond/src/burned.nr and SealedBondBurnList) ───────────────────
 // Poseidon2 zero hashes of the empty depth-10 tree and its root with only the sentinel leaf (0, 0, 0),
@@ -234,8 +261,6 @@ export function splitHalves(hex32) {
   return [BigInt("0x" + h.slice(0, 32)), BigInt("0x" + h.slice(32))];
 }
 
-const SECP_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
-
 /** Prover.toml for the circuit. */
 export async function proverInputs({ secret, idSecret, attestation, signature, creator, domainSep, typeHash = XGENERAL_TYPEHASH, xIdMax, ethos = null, minScore = 0, burned = BURN_EMPTY_WITNESS, xSession = null, oracle = null, minFollowers = 0, minPosts = 0 }) {
   const xs = xSession ? await xSessionInputs(xSession) : null;
@@ -266,7 +291,7 @@ export async function proverInputs({ secret, idSecret, attestation, signature, c
   const repId = repIdOf(idSecret, a.xId);
   const arr = (u8) => "[" + Array.from(u8).map((x) => `"${x}"`).join(", ") + "]";
   const e = ethos ? await ethosInputs(ethos, a.xHandle, minScore) : null;
-  if (e && xs && e.attestor !== xs.attestor) throw new Error("Ethos and X-session attestations must come from the same Primus attestor");
+  if (e && xs && e.attestor !== xs.attestor) throw new Error("Ethos and X account claims must come from the same Reclaim attestor");
   const ef = { ...(e ? e.fields : ETHOS_EMPTY), ...(xs ? xs.fields : XSESSION_EMPTY) };
   const eLines = Object.entries(ef).map(([k, v]) => (Array.isArray(v) ? `${k} = ${arr(v)}` : `${k} = "${v}"`));
   const toml = [

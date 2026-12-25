@@ -18,4 +18,4 @@ Notes for recording:
 - The close in shot 5 should be a real Flap Trigger Service transaction (testnet service `0x560E9830926C9e0EB98a59c6b9902383Fc0D9Eb2`). If its callback ever fails, the panel shows Retry round close, which anyone can press.
 - The ring signature runs in plain TypeScript in Flap's UI template, and BNB Chain's curve precompiles check it on-chain. No trusted setup.
 - Record on the joint token's own vault, made by vault factory `0x8EbB71F1c26c46B1C37e5BD035A8149F8cba9b45`. Older demo vaults use a retired factory with the weaker claim check, so keep them out of the video.
-- Say the limits out loud if asked in Q&A: Primus is a stand-in until its testnet attestor is back, the bond can't see a second wallet, privacy is weak with few holders, and claims still work from the vault if the relayer is down.
+- Say the limits out loud if asked in Q&A: Reclaim's attestor sees the matched account values while it checks them (never the cookies; the chain sees only the floors), the bond can't see a second wallet, privacy is weak with few holders, and claims still work from the vault if the relayer is down.

@@ -37,14 +37,14 @@ string constant BOND_SUMMARY_EN =
 /// @param repId        keccak256(idSecret ++ uint128 xId) >> 8: the sealed account's track-record ID. The
 ///                     dev reuses idSecret across launches, so kept and broken bonds add up under one
 ///                     pseudonymous ID without naming the account.
-/// @param ethosMinScore Optional (0 = none): the proof also shows that a Primus zkTLS attestor signed Ethos's
+/// @param ethosMinScore Optional (0 = none): the proof also shows that a Reclaim zkTLS attestor signed Ethos's
 ///                     score for the bonded X account and that it is at least this. The score stays private.
-/// @param ethosTimestamp Time (ms) of that Primus attestation; must be under 30 days old at creation.
+/// @param ethosTimestamp Time (ms) of that Reclaim attestation; must be under 30 days old at creation.
 /// @param voucherRewardBps Share of the dev's bonded tokens paid to vouchers, pro rata, when the bond is kept
 ///                     (0 .. 3000). Nothing is paid if nobody vouched.
 /// @param xSource      How the X account was proved: 0 = Flap X Verifier attestation of the dev's 8-word code
-///                     post; 1 = no post: a Primus zkTLS attestation of X's own API for the signed-in session.
-/// @param xTimestamp   xSource 1 only: time (ms) of that Primus attestation, under 30 days old at creation.
+///                     post; 1 = no post: a Reclaim zkTLS attestation of X's own API for the signed-in session.
+/// @param xTimestamp   xSource 1 only: time (ms) of that Reclaim attestation, under 30 days old at creation.
 /// @param minFollowers xSource 1 only: a follower floor the account clears, proved from X's own data (the count
 ///                     stays private). 0 for none.
 /// @param minPosts     xSource 1 only: a post-count floor, the same way.
@@ -185,14 +185,14 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     /// @notice Ethos score the dev proved, as a floor (0 = no Ethos claim).
     uint16 public ethosMinScore;
     uint16 public voucherRewardBps;
-    /// @notice 0 = bonded through a code post and Flap's X Verifier, 1 = no post (Primus X session).
+    /// @notice 0 = bonded through a code post and Flap's X Verifier, 1 = no post (Reclaim X session).
     uint8 public xSource;
     /// @notice True if the dev chose to have an early exit name the X account on-chain.
     bool public revealOnBreak;
     /// @notice Follower and post floors the sealed account was proved to clear (no-post proof only).
     uint32 public minFollowers;
     uint32 public minPosts;
-    /// @notice When the account was last checked: the oldest Primus attestation used, else the creation time.
+    /// @notice When the account was last checked: the oldest Reclaim attestation used, else the creation time.
     uint64 public checkedAt;
     /// @notice The dev's BNB stake when the bond was posted (stake itself goes to 0 once paid out).
     uint256 public bondedStake;
@@ -345,7 +345,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
 
     /// @dev Public inputs, in circuit order: commitment, creator, domain_hi, domain_lo, type_hi, type_lo,
     ///      oracle_addr, x_id_max, rep_id, ethos_on, min_score, ethos_attestor, ethos_timestamp, burned_root. The oracle key is
-    ///      read live from Flap's X Verifier; the Primus attestor is fixed in the factory.
+    ///      read live from Flap's X Verifier; the Reclaim attestor is fixed in the factory.
     function _checkBond(BondConfig calldata c, bytes calldata proof) internal view {
         uint256 xIdMax_ = c.xIdMax;
         uint16 ethosMin = c.ethosMinScore;
@@ -393,7 +393,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         if (!IBondProofVerifier(cfg.bondVerifier()).verify(proof, pi)) revert BadBondProof();
     }
 
-    /// @dev A Primus attestation (ms timestamp) must be under 30 days old.
+    /// @dev A Reclaim attestation (ms timestamp) must be under 30 days old.
     function _fresh(uint64 tsMs) internal view {
         uint256 nowMs = block.timestamp * 1000;
         if (tsMs > nowMs || nowMs - tsMs > 30 days * 1000) revert EthosAttestationStale();

@@ -1,0 +1,13 @@
+{
+  "note": "Real Reclaim claim from the public attestor (CI run 51767295265, no developer account): Ethos score of the public @ethos_network account.",
+  "claim": {
+    "provider": "http",
+    "parameters": "{\"body\":\"\",\"headers\":{\"User-Agent\":\"reclaim/0.0.1\",\"X-Ethos-Client\":\"sealed-dev-bond\"},\"method\":\"GET\",\"responseMatches\":[{\"type\":\"regex\",\"value\":\"\\\"score\\\":(?<score>[0-9]+)\"}],\"responseRedactions\":[{\"regex\":\"\\\"score\\\":[0-9]+\"}],\"url\":\"https://api.ethos.network/api/v2/score/userkey?userkey=service:x.com:username:ethos_network\"}",
+    "owner": "0x109cff5366613a1732e41aedef1d2a8be4da111d",
+    "timestampS": 1798192987,
+    "context": "{\"extractedParameters\":{\"score\":\"2385\"},\"providerHash\":\"0x82560ef02b1b27f3f027e9001d7b1ea56a6bb7a15d1247ca9105e618adb2d5b0\"}",
+    "identifier": "0x3e453a1e5d90d60cc89154e21d8db8a1dd021f73a883c3a9e303c95002bbd7d4",
+    "epoch": 1
+  },
+  "signature": "0x1d646f9e6ef6b7c22e07f0e78e830d1e8649fb3e2d6b8446f4f063b6cdcee034103254c715ca7fe427d0a22aa10729970f370f62a3d27f2513ef4f7247e8729f1c"
+}

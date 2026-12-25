@@ -2,8 +2,8 @@
 //
 // Proves, without revealing the X account, that the dev controls it, one of two ways (x_source):
 //   x_source = 0, bond post: steps 1-2 below (Flap's X Verifier);
-//   x_source = 1, no post: a Primus zkTLS attestor signed what X's API returned to the dev's signed-in
-//                 session (see xsession.nr). Nothing is ever posted.
+//   x_source = 1, no post: a Reclaim zkTLS attestor signed what X's API returned to the dev's signed-in
+//                 session (see reclaim.nr). Nothing is ever posted.
 // and in both cases steps 3-7:
 //   1. Flap's X Verifier oracle signed an XGeneralProof attestation
 //      {tweetId, xHandle, xId, substring} (EIP-712, secp256k1 ECDSA);
@@ -18,8 +18,8 @@
 //   5. rep_id == keccak256(id_secret ++ uint128(xId)) >> 8: a pseudonymous ID for the
 //      sealed account that stays the same across launches (the dev keeps id_secret),
 //      so bonds kept and broken add up to a track record without naming the account;
-//   6. optional (ethos_on = 1): a Primus zkTLS attestor signed Ethos's score for the same X handle,
-//      and that score is at least min_score (see ethos.nr). The score and the handle stay private;
+//   6. optional (ethos_on = 1): a Reclaim zkTLS attestor signed Ethos's score for the same X handle,
+//      and that score is at least min_score (see reclaim.nr). The score and the handle stay private;
 //   7. the account is not on the burned list (accounts already revealed by a broken bond), so a burned
 //      account cannot start a fresh track record with a new id_secret (see burned.nr).
 //
@@ -29,7 +29,8 @@
 use keccak256::keccak256;
 mod ethos;
 mod words;
-mod xsession;
+mod reclaim;
+mod reclaim_consts;
 mod burned;
 
 global HANDLE_MAX: u32 = 15; // X handles are at most 15 characters
@@ -207,32 +208,25 @@ fn main(
     oracle_pub_y: [u8; 32],
     id_secret: [u8; 32],
     // private: Ethos score attestation (all zero when ethos_on = 0)
-    e_recipient: [u8; 20],
     e_score: [u8; 4],
     e_score_len: u32,
-    e_cond: [u8; 160],
-    e_cond_len: u32,
-    e_addition: [u8; 512],
-    e_addition_len: u32,
+    e_provider_hash: [u8; 64],
+    e_owner: [u8; 40],
+    e_epoch: u32,
     e_signature: [u8; 64],
     e_pub_x: [u8; 32],
     e_pub_y: [u8; 32],
-    // private: Primus X-session attestation (all zero when x_source = 0)
-    s_recipient: [u8; 20],
-    s_req: [u8; 1600],
-    s_req_len: u32,
-    s_cond: [u8; 200],
-    s_cond_len: u32,
-    s_addition: [u8; 512],
-    s_addition_len: u32,
-    s_signature: [u8; 64],
-    s_pub_x: [u8; 32],
-    s_pub_y: [u8; 32],
+    s_screen: [u8; 15],
     s_followers: [u8; 10],
     s_followers_len: u32,
     s_posts: [u8; 10],
     s_posts_len: u32,
-    // private: burned-list non-membership witness
+    s_provider_hash: [u8; 64],
+    s_owner: [u8; 40],
+    s_epoch: u32,
+    s_signature: [u8; 64],
+    s_pub_x: [u8; 32],
+    s_pub_y: [u8; 32],
     b_low_value: Field,
     b_low_next_index: Field,
     b_low_next_value: Field,
@@ -263,6 +257,10 @@ fn main(
     for i in 0..HANDLE_MAX {
         if i >= handle_len {
             assert(handle[i] == 0);
+        } else {
+            // lowercase X handle characters: a-z, 0-9, _
+            let c = handle[i];
+            assert(((c >= 97) & (c <= 122)) | ((c >= 48) & (c <= 57)) | (c == 95));
         }
     }
 
@@ -270,31 +268,27 @@ fn main(
     min_followers.assert_max_bit_size::<32>();
     min_posts.assert_max_bit_size::<32>();
     if x_source == 1 {
-        // no post: Primus attested X's own answer for the signed-in account
-        x_timestamp.assert_max_bit_size::<64>();
-        let att = xsession::verify(
+        // no post: a Reclaim attestor signed X's own answer for the signed-in account
+        let (att, nf, np) = reclaim::x_claim(
             x_id,
             handle,
             handle_len,
-            s_recipient,
-            s_req,
-            s_req_len,
-            s_cond,
-            s_cond_len,
-            x_timestamp as u64,
-            s_addition,
-            s_addition_len,
-            s_signature,
-            s_pub_x,
-            s_pub_y,
+            s_screen,
             s_followers,
             s_followers_len,
             s_posts,
             s_posts_len,
-            min_followers as u32,
-            min_posts as u32,
+            s_provider_hash,
+            s_owner,
+            seconds_of(x_timestamp),
+            s_epoch,
+            s_signature,
+            s_pub_x,
+            s_pub_y,
         );
-        assert(att == ethos_attestor); // the factory's Primus attestor, also used for Ethos
+        assert(nf >= min_followers as u64);
+        assert(np >= min_posts as u64);
+        assert(att == ethos_attestor); // the factory's Reclaim attestor, also used for Ethos
     } else {
         assert(x_timestamp == 0);
         // the post path can't see follower or post counts
@@ -325,7 +319,7 @@ fn main(
     );
 
     // 6. Ethos score, if claimed
-    ethos_check(ethos_on, min_score, ethos_attestor, ethos_timestamp, x_source, handle, handle_len, e_recipient, e_score, e_score_len, e_cond, e_cond_len, e_addition, e_addition_len, e_signature, e_pub_x, e_pub_y);
+    ethos_check(ethos_on, min_score, ethos_attestor, ethos_timestamp, x_source, handle, handle_len, e_score, e_score_len, e_provider_hash, e_owner, e_epoch, e_signature, e_pub_x, e_pub_y);
 }
 
 fn bond_post(
@@ -371,6 +365,14 @@ fn bond_post(
     assert(addr == oracle_addr);
 }
 
+/// Attestation times are public in ms (as the contract keeps them); Reclaim signs whole seconds.
+fn seconds_of(ms: Field) -> u64 {
+    ms.assert_max_bit_size::<64>();
+    let t = ms as u64;
+    assert(t % 1000 == 0);
+    t / 1000
+}
+
 fn ethos_check(
     ethos_on: Field,
     min_score: Field,
@@ -379,40 +381,37 @@ fn ethos_check(
     x_source: Field,
     handle: [u8; HANDLE_MAX],
     handle_len: u32,
-    e_recipient: [u8; 20],
     e_score: [u8; 4],
     e_score_len: u32,
-    e_cond: [u8; 160],
-    e_cond_len: u32,
-    e_addition: [u8; 512],
-    e_addition_len: u32,
+    e_provider_hash: [u8; 64],
+    e_owner: [u8; 40],
+    e_epoch: u32,
     e_signature: [u8; 64],
     e_pub_x: [u8; 32],
     e_pub_y: [u8; 32],
 ) {
     assert(ethos_on * (1 - ethos_on) == 0);
     if ethos_on == 1 {
-        let (score, score_hash) = ethos::score_of(e_score, e_score_len);
         min_score.assert_max_bit_size::<16>();
-        assert(score >= (min_score as u32));
-        ethos_timestamp.assert_max_bit_size::<64>();
-        let digest = ethos::attestation_digest(
-            e_recipient,
+        let (att, score) = reclaim::ethos_claim(
             handle,
             handle_len,
-            score_hash,
-            e_cond,
-            e_cond_len,
-            ethos_timestamp as u64,
-            e_addition,
-            e_addition_len,
+            e_score,
+            e_score_len,
+            e_provider_hash,
+            e_owner,
+            seconds_of(ethos_timestamp),
+            e_epoch,
+            e_signature,
+            e_pub_x,
+            e_pub_y,
         );
-        assert(std::ecdsa_secp256k1::verify_signature(e_pub_x, e_pub_y, e_signature, digest));
-        assert(ethos::address_of(e_pub_x, e_pub_y) == ethos_attestor);
+        assert(score >= min_score as u64);
+        assert(att == ethos_attestor);
     } else {
         assert(min_score == 0);
         assert(ethos_timestamp == 0);
-        // the Primus attestor input is also the no-post X proof's attestor
+        // the Reclaim attestor input is also the no-post X proof's attestor
         if x_source == 0 {
             assert(ethos_attestor == 0);
         }

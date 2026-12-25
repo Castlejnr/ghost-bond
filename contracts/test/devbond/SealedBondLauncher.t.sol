@@ -792,7 +792,7 @@ contract SealedBondLauncherTest is Test {
         assertEq(l.revealedXId(), att.xId);
     }
 
-    // ── no-post X proof (Primus X session) ──────────────────────────────────
+    // ── no-post X proof (Reclaim X session) ──────────────────────────────────
 
     function test_noPost_xSessionProof() public {
         BondConfig memory c = _cfgBond(keccak256("np1"));
@@ -880,7 +880,7 @@ contract SealedBondLauncherTest is Test {
         uint256 t = l.timeline();
         assertEq((t >> 179) & type(uint32).max, 1000);
         assertEq((t >> 211) & type(uint16).max, 500);
-        assertEq(l.checkedAt(), xsTs / 1000, "checked when Primus attested");
+        assertEq(l.checkedAt(), xsTs / 1000, "checked when Reclaim attested");
         assertEq((t >> 227), (uint256(xsTs) / 1000 - 1_704_067_200) / 1 days);
         // floors can't be claimed on the post path, which can't see the counts
         BondConfig memory c = _cfgBond(keccak256("af2"));

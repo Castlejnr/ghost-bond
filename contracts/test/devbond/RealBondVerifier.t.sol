@@ -72,7 +72,7 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
         assertEq(uint256(pi[13]), uint256(j.readBytes32(".burnedRoot")), "burned-list root");
         assertEq(uint256(pi[9]), 1, "Ethos claim on");
         assertEq(uint256(pi[10]), j.readUint(".ethosMinScore"), "Ethos floor");
-        assertEq(address(uint160(uint256(pi[11]))), j.readAddress(".ethosAttestor"), "Primus attestor");
+        assertEq(address(uint160(uint256(pi[11]))), j.readAddress(".ethosAttestor"), "Reclaim attestor");
         assertEq(uint256(pi[8]), uint256(j.readBytes32(".repId")), "track record ID");
         assertEq(uint256(pi[0]), uint256(j.readBytes32(".commitment")), "commitment");
         assertEq(address(uint160(uint256(pi[1]))), j.readAddress(".creator"), "creator");
@@ -95,7 +95,7 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
         _create(verifier, proof, false);
     }
 
-    /// @notice The no-post path: a real proof from a (stand-in) Primus attestation of X's API for the
+    /// @notice The no-post path: a real proof from a (stand-in) Reclaim attestation of X's API for the
     ///         signed-in session, so the dev never posted anything.
     function test_realProof_noPost_createsLauncher() public {
         (bool ok, address verifier, bytes memory proof, bytes32[] memory pi) = _load(PROOF_XS, INPUTS_XS);

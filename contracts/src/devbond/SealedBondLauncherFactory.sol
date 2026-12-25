@@ -39,7 +39,7 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
     bytes32 public immutable override attestTypeHash;
     address public immutable override ghostVaultFactory;
     address public immutable override triggerService;
-    /// @notice Primus zkTLS attestor trusted for Ethos score attestations (zero = Ethos claims off).
+    /// @notice Reclaim zkTLS attestor trusted for Ethos score attestations (zero = Ethos claims off).
     address public immutable override ethosAttestor;
     /// @notice X accounts revealed by broken bonds; every bond proof shows its account is not on it.
     address public immutable override burnList;
@@ -256,7 +256,7 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
 
     function launcherDataSchema() external pure override returns (LauncherDataSchema memory schema) {
         schema.description =
-            "Sealed Dev Bond launch: the dev bonds a sealed, Flap-verified X account with a zero-knowledge proof before the raise opens. The dev's token share is locked until the unlock date; taking it out early reveals the X account on-chain, gives part of it to backers and sends the dev's BNB stake, plus any BNB others vouched, to the Ghost Dividends vault; a kept bond pays vouchers a share of the dev's tokens. Each sealed account builds a track record of bonds kept and broken without being named, and can privately prove an Ethos score floor through a Primus zkTLS attestation. Backers fund the pool; if the target is missed, contributions are refunded.";
+            "Sealed Dev Bond launch: the dev bonds a sealed, Flap-verified X account with a zero-knowledge proof before the raise opens. The dev's token share is locked until the unlock date; taking it out early reveals the X account on-chain, gives part of it to backers and sends the dev's BNB stake, plus any BNB others vouched, to the Ghost Dividends vault; a kept bond pays vouchers a share of the dev's tokens. Each sealed account builds a track record of bonds kept and broken without being named, and can privately prove an Ethos score floor through a Reclaim zkTLS attestation. Backers fund the pool; if the target is missed, contributions are refunded.";
         FieldDescriptor[] memory f = new FieldDescriptor[](24);
         f[0] = FieldDescriptor("name", "string", "Token name", 0);
         f[1] = FieldDescriptor("symbol", "string", "Token symbol", 0);
@@ -273,10 +273,10 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         f[12] = FieldDescriptor("xIdMax", "uint256", "Account-age bound (from bond-proof.json)", 0);
         f[13] = FieldDescriptor("repId", "uint256", "Sealed track-record ID (from bond-proof.json)", 0);
         f[14] = FieldDescriptor("ethosMinScore", "uint16", "Ethos score floor proved privately, 0 = none (from bond-proof.json)", 0);
-        f[15] = FieldDescriptor("ethosTimestamp", "uint64", "Primus attestation time in ms (from bond-proof.json)", 0);
+        f[15] = FieldDescriptor("ethosTimestamp", "uint64", "Reclaim attestation time in ms (from bond-proof.json)", 0);
         f[16] = FieldDescriptor("voucherRewardBps", "uint16", "Share of dev tokens to vouchers when the bond is kept, bps (0-3000)", 0);
-        f[17] = FieldDescriptor("xSource", "uint8", "0 = 8-word code post (Flap X Verifier), 1 = no post (Primus X session)", 0);
-        f[18] = FieldDescriptor("xTimestamp", "uint64", "No-post proof: Primus attestation time in ms", 0);
+        f[17] = FieldDescriptor("xSource", "uint8", "0 = 8-word code post (Flap X Verifier), 1 = no post (Reclaim X session)", 0);
+        f[18] = FieldDescriptor("xTimestamp", "uint64", "No-post proof: Reclaim attestation time in ms", 0);
         f[19] = FieldDescriptor("minFollowers", "uint32", "No-post proof: follower floor the account clears", 0);
         f[20] = FieldDescriptor("minPosts", "uint32", "No-post proof: post-count floor the account clears", 0);
         f[21] = FieldDescriptor("revealOnBreak", "bool", "Put the X account itself on the line: an early exit names it (needed for Trusted)", 0);

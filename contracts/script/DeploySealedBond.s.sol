@@ -28,8 +28,9 @@ contract DeploySealedBond is Script, BondVerifierLoader {
     address constant GUARDIAN_TESTNET = 0x00004d58290854c5E9880F4b5B1993c6Ad8b0000;
     address constant X_VERIFIER_TESTNET = 0x236C4AF8e0674fB22a139DDE4C2A518CBA819932;
     address constant TRIGGER_TESTNET = 0x560E9830926C9e0EB98a59c6b9902383Fc0D9Eb2;
-    /// @dev Primus Network attestor on BNB Testnet (node contract 0xE8AeA2A1d891bA268c16b657B9A53EF187425c21, nodeAttestors(0)).
-    address constant PRIMUS_ATTESTOR_TESTNET = 0x0DE886e31723e64Aa72e51977B14475fB66a9f72;
+    /// @dev Reclaim Protocol's public attestor (wss://attestor.reclaimprotocol.org), which signs the no-post X proof
+    ///      and the Ethos score. It signs off-chain, so the same key works on any chain.
+    address constant RECLAIM_ATTESTOR = 0x244897572368Eadf65bfBc5aec98D8e5443a9072;
     bytes32 constant TYPEHASH = keccak256("XGeneralProof(uint128 tweetId,string xHandle,uint128 xId,string substring)");
     bytes32 constant DOMAIN_TYPEHASH =
         keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
@@ -56,7 +57,7 @@ contract DeploySealedBond is Script, BondVerifierLoader {
                 attestTypeHash: TYPEHASH,
                 ghostVaultFactory: ghost,
                 triggerService: trigger,
-                ethosAttestor: vm.envOr("ETHOS_ATTESTOR", PRIMUS_ATTESTOR_TESTNET),
+                ethosAttestor: vm.envOr("ETHOS_ATTESTOR", RECLAIM_ATTESTOR),
                 burnList: address(burnList)
             })
         );
@@ -68,7 +69,7 @@ contract DeploySealedBond is Script, BondVerifierLoader {
         console.log("Launcher implementation:", factory.beaconImplementation());
         console.log("Ghost vault factory:", ghost);
         console.log("Trigger service:", trigger);
-        console.log("Ethos attestor (Primus):", factory.ethosAttestor());
+        console.log("Ethos and X attestor (Reclaim):", factory.ethosAttestor());
         console.log("Burned list:", address(burnList));
         console.log("Poseidon2 hasher:", address(burnList.hasher()));
         console.log("X Verifier oracle:", IEip5267(X_VERIFIER_TESTNET).oracleKey());

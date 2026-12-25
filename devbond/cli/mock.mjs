@@ -1,12 +1,10 @@
-// Builds test vectors with local stand-in keys (NOT Flap's oracle, NOT a Primus attestor), for circuit and
+// Builds test vectors with local stand-in keys (NOT Flap's oracle, NOT Reclaim's attestor), for circuit and
 // contract tests. Writes Prover.toml (with an Ethos score attestation), Prover_noethos.toml (without) and the
 // JSON vector the contract tests read.
 import { privateKeyToAccount, sign } from "viem/accounts";
-import { writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
-import { keccak256, bytesToHex } from "viem";
+import { writeFileSync, readFileSync } from "node:fs";
 import {
-  XGENERAL_TYPES, burnTagOf, accountHashOf, bondCode, domainSeparator, proverInputs, dateToXIdBound, primusPacked, ETHOS_URL_PREFIX, XSESSION_URL,
+  XGENERAL_TYPES, burnTagOf, accountHashOf, bondCode, domainSeparator, proverInputs, dateToXIdBound, canonical, ethosParams, XSESSION_PARAMS, reclaimSignedText,
 } from "./lib.mjs";
 
 const oracle = privateKeyToAccount("0x" + "11".repeat(32));
@@ -22,45 +20,40 @@ const attestation = { tweetId: 1870000000000000000n, xHandle: "flapdev_test", xI
 const signature = await oracle.signTypedData({ domain, types: XGENERAL_TYPES, primaryType: "XGeneralProof", message: attestation });
 const xIdMax = dateToXIdBound(new Date("2025-01-01T00:00:00Z"));
 
-// Stand-in Primus attestation of Ethos's score for the same handle, in Primus's packed format.
-const score = "1650";
-const ethosAtt = {
-  recipient: creator,
-  request: [{ url: ETHOS_URL_PREFIX + attestation.xHandle, header: {}, method: "GET", body: "" }],
-  responseResolves: [{ oneUrlResponseResolve: [{ keyName: "score", parseType: "json", parsePath: "$.score" }] }],
-  data: JSON.stringify({ score: createHash("sha256").update(score).digest("hex") }),
-  attConditions: JSON.stringify([[{ op: "SHA256_EX", field: "score" }]]),
-  timestamp: 1797900000000, // ms, about a day before the contract tests' clock
-  additionParams: JSON.stringify({ algorithmType: "proxytls" }),
+// Stand-in Reclaim claims (same format as Reclaim's attestor signs, see reclaim-ethos-real.json for a real one).
+const reclaimClaim = async (parameters, extracted, timestampS) => {
+  const claim = {
+    provider: "http", parameters, owner: "0x" + "3c".repeat(20), timestampS, epoch: 1,
+    context: canonical({ extractedParameters: extracted, providerHash: "0x" + "5e".repeat(32) }),
+  };
+  const { identifier, text } = reclaimSignedText(claim);
+  claim.identifier = identifier;
+  return { claim, signature: await attestor.signMessage({ message: text }) };
 };
-const sig = await sign({ hash: keccak256(bytesToHex(primusPacked(ethosAtt))), privateKey: attestorKey, to: "hex" });
-const ethos = { verification_type: ["HASH_COMPARISON"], public_data: [{ attestation: ethosAtt, signature: sig }], private_data: [{ id: "score", content: score }] };
+const score = "1650";
+const ethosTimestamp = 1797900000; // s, about a day before the contract tests' clock
+const ethos = await reclaimClaim(canonical(ethosParams(attestation.xHandle)), { score }, ethosTimestamp);
 const minScore = 1600;
 
 const base = { secret, idSecret, attestation, signature, creator, domainSep: domainSeparator(domain), xIdMax };
 const r = await proverInputs({ ...base, ethos, minScore });
 writeFileSync(out, r.toml);
-// Stand-in no-post X proof: Primus attestation of X's verify_credentials for the signed-in session.
-const sha = (x) => createHash("sha256").update(x).digest("hex");
-const xsAtt = {
-  recipient: creator,
-  request: [{ url: XSESSION_URL, header: { cookie: "auth_token=stand-in; ct0=stand-in", "x-csrf-token": "stand-in" }, method: "GET", body: "" }],
-  responseResolves: [{ oneUrlResponseResolve: [
-    { keyName: "id_str", parseType: "json", parsePath: "$.id_str" },
-    { keyName: "screen_name", parseType: "json", parsePath: "$.screen_name" },
-    { keyName: "followers_count", parseType: "json", parsePath: "$.followers_count" },
-    { keyName: "statuses_count", parseType: "json", parsePath: "$.statuses_count" },
-  ] }],
-  data: JSON.stringify({ id_str: sha(attestation.xId.toString()), screen_name: sha(attestation.xHandle), followers_count: sha("1250"), statuses_count: sha("3400") }),
-  attConditions: JSON.stringify([[{ op: "SHA256_EX", field: "id_str" }, { op: "SHA256_EX", field: "screen_name" }, { op: "SHA256_EX", field: "followers_count" }, { op: "SHA256_EX", field: "statuses_count" }]]),
-  timestamp: 1797910000000,
-  additionParams: JSON.stringify({ algorithmType: "proxytls" }),
-};
-const xsSig = await sign({ hash: keccak256(bytesToHex(primusPacked(xsAtt))), privateKey: attestorKey, to: "hex" });
-const xSession = { public_data: [{ attestation: xsAtt, signature: xsSig }], private_data: [{ id: "id_str", content: attestation.xId.toString() }, { id: "screen_name", content: attestation.xHandle }, { id: "followers_count", content: "1250" }, { id: "statuses_count", content: "3400" }] };
+// Stand-in no-post X proof: Reclaim claim of X's verify_credentials for the signed-in session. The screen
+// name keeps X's own capitals; the circuit lowercases it to compare with the bonded handle.
+const xTimestamp = 1797910000;
+const xSession = await reclaimClaim(canonical(XSESSION_PARAMS), { followers_count: "1250", id_str: attestation.xId.toString(), screen_name: "FlapDev_Test", statuses_count: "3400" }, xTimestamp);
 const rx = await proverInputs({ ...base, attestation: null, signature: null, xSession, oracle: oracle.address, minFollowers: 1000, minPosts: 500 });
 writeFileSync(out.replace(/Prover\.toml$/, "Prover_xsession.toml"), rx.toml);
 if (rx.commitment !== r.commitment) throw new Error("no-post path should seal the same account");
+
+// A real Reclaim claim (Reclaim's public attestor, Ethos score of the public @ethos_network account) through
+// the same circuit: the post path uses the stand-in oracle for that handle, the Ethos part is the real claim.
+const real = JSON.parse(readFileSync(new URL("./reclaim-ethos-real.json", import.meta.url)));
+const realAtt = { ...attestation, xHandle: "ethos_network" };
+const realSig = await oracle.signTypedData({ domain, types: XGENERAL_TYPES, primaryType: "XGeneralProof", message: realAtt });
+const rr = await proverInputs({ ...base, attestation: realAtt, signature: realSig, ethos: real, minScore: 2000 });
+if (rr.ethos.attestor !== "0x244897572368Eadf65bfBc5aec98D8e5443a9072") throw new Error("real claim should come from Reclaim's attestor");
+writeFileSync(out.replace(/Prover\.toml$/, "Prover_reclaim_real.toml"), rr.toml);
 
 const r0 = await proverInputs(base);
 writeFileSync(out.replace(/Prover\.toml$/, "Prover_noethos.toml"), r0.toml);
@@ -70,8 +63,8 @@ const vec = {
   attestation: { ...attestation, tweetId: attestation.tweetId.toString(), xId: attestation.xId.toString() },
   signature, domainSep: domainSeparator(domain), xIdMax: xIdMax.toString(), commitment: hex32(r.commitment),
   idSecret, repId: hex32(r.repId), burnedRoot: r.burnedRoot,
-  ethosAttestor: attestor.address, ethosMinScore: minScore, ethosTimestamp: String(ethosAtt.timestamp),
-  xSessionTimestamp: String(xsAtt.timestamp), minFollowers: 1000, minPosts: 500,
+  ethosAttestor: attestor.address, ethosMinScore: minScore, ethosTimestamp: String(ethosTimestamp * 1000),
+  xSessionTimestamp: String(xTimestamp * 1000), minFollowers: 1000, minPosts: 500,
   burnTag: burnTagOf(attestation.xId).toString(), accountHash: accountHashOf(attestation.xId, attestation.xHandle),
 };
 if (r.ethos.attestor !== attestor.address) throw new Error("attestor mismatch");

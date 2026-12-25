@@ -20,7 +20,7 @@ Wired to:
 | Pool Launch Portal (Hub) | `0x000042108465206185A077Edc3F3fd2b49060000` |
 | Ghost Dividends vault factory (VAULT slot) | `0x8EbB71F1c26c46B1C37e5BD035A8149F8cba9b45` |
 | Flap Trigger | `0x560E9830926C9e0EB98a59c6b9902383Fc0D9Eb2` |
-| Primus Network attestor (no-post X proof and Ethos score) | `0x0DE886e31723e64Aa72e51977B14475fB66a9f72` |
+| Reclaim Protocol attestor (no-post X proof and Ethos score; Primus `0x0DE8…9f72` before) | `0x244897572368Eadf65bfBc5aec98D8e5443a9072` |
 | Flap X Verifier | `0x236C4AF8e0674fB22a139DDE4C2A518CBA819932` (oracle `0xDE3C6ceF1e75e8A7EA6eEd7bf65EE627214F0d87`) |
 | X Verifier EIP-712 domain | `XGeneralVerifier` v1 → `0x853d04a8e4ef3122527c2136d44b21ee338be170a699394ecd8d0cd1a3dd22db` |
 
@@ -29,11 +29,12 @@ Creating a launch costs the Portal's salt-lock fee (0.005 tBNB) + the Trigger fe
 ## Making a bond (dev side)
 
 ```sh
-cd devbond/cli && npm ci
+cd devbond/cli && npm ci && (cd ../reclaim && npm install)
 node bond.mjs identity                     # once per X account: makes bond-identity.json, prints your 8 words
-# no post (main path): on your own computer, signed in to X
-node ../primus/xsession.mjs attest         # see the notes at the top of that file
-node bond.mjs prove --creator <wallet> --before 2025-06-01 --x-session x-session.json --min-followers 100 --min-posts 100
+# no post (main path): on your own computer, signed in to X; no Reclaim account needed
+(cd ../reclaim && node xsession.mjs && node ethos.mjs <handle>)   # see the notes at the top of each file
+mv ../reclaim/x-session.json ../reclaim/ethos-claim.json .
+node bond.mjs prove --creator <wallet> --before 2025-06-01 --x-session x-session.json --min-followers 100 --min-posts 100 --ethos ethos-claim.json --min-score 1200
 # or one code post (fallback): post the 8 words once inside any normal post, then
 node bond.mjs attest <postId>              # Flap's X Verifier oracle attests it; delete the post afterwards
 node bond.mjs prove --creator <wallet> --before 2025-06-01   # needs nargo 1.0.0-beta.26 and bb 5.3.0
