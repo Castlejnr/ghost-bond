@@ -69,6 +69,13 @@ jobs:
           bb prove -b target/sealed_bond.json -w target/sealed_bond_rr.gz -k target/proof/vk -o target/proof_rr -t evm
           bb verify -p target/proof_rr/proof -k target/proof/vk -i target/proof_rr/public_inputs -t evm
           echo "real Reclaim claim proof verified" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Browser prover (noir_js + bb.js, as on the bond helper page) makes proofs the CLI verifier accepts
+        working-directory: devbond/helper
+        run: |
+          npm install --no-audit --no-fund
+          node test/prove-node.mjs ../circuits/sealed_bond/Prover_xsession.toml ../circuits/sealed_bond/target/proof_js | tee -a "$GITHUB_STEP_SUMMARY"
+          bb verify -p ../circuits/sealed_bond/target/proof_js/proof -k ../circuits/sealed_bond/target/proof/vk -i ../circuits/sealed_bond/target/proof_js/public_inputs -t evm
+          echo "browser-path proof verified by the bb CLI" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: foundry-rs/foundry-toolchain@v1
       - name: Libraries
         run: devbond/scripts/fetch-libs.sh

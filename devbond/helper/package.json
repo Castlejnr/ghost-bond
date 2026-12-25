@@ -1,0 +1,21 @@
+{
+  "name": "sealed-bond-helper",
+  "private": true,
+  "type": "module",
+  "description": "Bond helper page for the Sealed Dev Bond: prove the X account with a Reclaim QR scan and make the bond proof in the dev's own browser",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "prove-node": "node test/prove-node.mjs"
+  },
+  "dependencies": {
+    "@aztec/bb.js": "5.3.0",
+    "@noir-lang/noir_js": "1.0.0-beta.26",
+    "@reclaimprotocol/js-sdk": "5.8.3",
+    "qrcode": "1.5.4",
+    "viem": "2.21.54"
+  },
+  "devDependencies": {
+    "vite": "6.0.7"
+  }
+}

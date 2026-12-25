@@ -4,7 +4,6 @@ import {
   keccak256, encodePacked, toHex, hexToBytes, bytesToHex, hashTypedData, recoverPublicKey,
   getAddress, isHex,
 } from "viem";
-import { randomBytes, createHash } from "node:crypto";
 import { english } from "viem/accounts";
 
 export const CODE_WORDS = 8;
@@ -23,7 +22,7 @@ export const XGENERAL_TYPEHASH = keccak256(
 );
 
 export function newSecret() {
-  return bytesToHex(randomBytes(32));
+  return bytesToHex(globalThis.crypto.getRandomValues(new Uint8Array(32)));
 }
 
 /** The bond code: 8 BIP-39 words from keccak256(idSecret) (bits 11i..11i+11 of the first 88). Posted once,
@@ -331,7 +330,7 @@ export async function proverInputs({ secret, idSecret, attestation, signature, c
   ].join("\n") + "\n";
   const ethosOut = e ? { minScore: Number(minScore), attestor: getAddress(toHex(e.attestor, { size: 20 })), timestamp: e.timestamp.toString() } : null;
   const xOut = xs ? { attestor: getAddress(toHex(xs.attestor, { size: 20 })), timestamp: xs.timestamp.toString(), xId: xs.xId, xHandle: xs.xHandle } : null;
-  return { toml, commitment, repId, ethos: ethosOut, xSession: xOut, burnedRoot: toHex(BigInt(burned.root), { size: 32 }), oracleAddr: getAddress(toHex(oracleAddr, { size: 20 })), digest };
+  return { toml, inputs: tomlToInputs(toml), commitment, repId, ethos: ethosOut, xSession: xOut, burnedRoot: toHex(BigInt(burned.root), { size: 32 }), oracleAddr: getAddress(toHex(oracleAddr, { size: 20 })), digest };
 }
 
 /** Approximate account-creation time for an X numeric user ID (snowflake IDs, used since 2013-2016). */
@@ -351,4 +350,14 @@ export function dateToXIdBound(date) {
 export function assertHex(v, name) {
   if (!isHex(v)) throw new Error(`${name} must be 0x hex`);
   return v;
+}
+
+/** The circuit inputs as an object (for noir_js in a browser), from the Prover.toml text proverInputs builds. */
+export function tomlToInputs(toml) {
+  const o = {};
+  for (const line of toml.split("\n")) {
+    const m = line.match(/^(\w+) = (.*)$/);
+    if (m) o[m[1]] = JSON.parse(m[2]);
+  }
+  return o;
 }
