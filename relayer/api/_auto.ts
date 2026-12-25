@@ -15,7 +15,16 @@ export const vaultAbi = parseAbi([
   "function getNote(uint256 noteId) view returns (address owner, uint256 activeFrom, uint256 exitEpoch, uint256 px, uint256 py)",
   "function isKeyImageUsed(uint256 ix, uint256 iy) view returns (bool)",
   "function closeEpoch()",
+  "function triggerService() view returns (address)",
+  "function hasPendingTrigger() view returns (bool)",
+  "function pendingTriggerId() view returns (uint256)",
 ]);
+
+const triggerAbi = parseAbi([
+  "function getRequest(uint256 requestId) view returns ((address requester, uint64 executeAfter, uint8 status, uint128 feePaid))",
+  "function retryTrigger(uint256 requestId)",
+]);
+const FAILED = 2;
 
 export type StoredClaim = {
   epoch: string;
@@ -164,6 +173,24 @@ export async function runDue(opts: { maxSends?: number; minGapMs?: number } = {}
     } catch {
       continue;
     }
+    // Flap Trigger Service marks a failed callback FAILED; anyone may retry it, so the relayer does.
+    try {
+      if (await pub.readContract({ address: vault as Address, abi: vaultAbi, functionName: "hasPendingTrigger" })) {
+        const svc = await pub.readContract({ address: vault as Address, abi: vaultAbi, functionName: "triggerService" });
+        const id = await pub.readContract({ address: vault as Address, abi: vaultAbi, functionName: "pendingTriggerId" });
+        const req = await pub.readContract({ address: svc, abi: triggerAbi, functionName: "getRequest", args: [id] });
+        if (Number(req.status) === FAILED) {
+          const sim = await pub.simulateContract({ account, address: svc, abi: triggerAbi, functionName: "retryTrigger", args: [id] });
+          const hash = await wallet.writeContract({ ...sim.request, type: "legacy", gasPrice: parseGwei("1") } as any);
+          await pub.waitForTransactionReceipt({ hash, timeout: 30_000 });
+          sent.push(hash);
+          status = await pub.readContract({ address: vault as Address, abi: vaultAbi, functionName: "vaultStatus" });
+        }
+      }
+    } catch {
+      /* retry not possible right now; the overdue close below still works */
+    }
+
     // A round is overdue (no Trigger scheduled, or delivery stuck): close it so waiting claims can go.
     // closeEpoch is open to anyone once due; this only spends a little relayer gas.
     const now = BigInt(Math.floor(Date.now() / 1000));

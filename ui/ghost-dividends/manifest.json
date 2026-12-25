@@ -11,6 +11,12 @@
         "factoryAddress": "0x7BC1c9FB466CcbAf60846f8947071Ad3fB07F1e1",
         "tokenAddresses": [
           "0xf8ac72e7adefbce6ff22d9a9238512933e247777"
+        ],
+        "externalContracts": [
+          {
+            "address": "0x560E9830926C9e0EB98a59c6b9902383Fc0D9Eb2",
+            "label": "Flap Trigger Service"
+          }
         ]
       }
     ]

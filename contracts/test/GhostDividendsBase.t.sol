@@ -490,6 +490,36 @@ abstract contract GhostDividendsTestBase is Test {
         assertEq(v.currentEpoch(), 6);
     }
 
+    /// Flap Trigger Service forwards at most 2,000,000 gas to the callback. A round close does a fixed
+    /// amount of work (no loop over holders), so its cost must not grow with the number of notes.
+    function _fireGas(uint256 notesEach) internal returns (uint256 used) {
+        GhostDividendsCore v = _deploy(address(trig));
+        address[3] memory who = [alice, bob, carol];
+        bytes32[3] memory m = [MA, MB, MC];
+        for (uint256 i = 0; i < 3; i++) {
+            vm.prank(who[i]);
+            token.approve(address(v), type(uint256).max);
+            _shield(v, who[i], m[i], notesEach);
+        }
+        _pay(v, 1 ether);
+        _close(v); // schedules the next close through the Trigger
+        vm.warp(block.timestamp + v.epochLength());
+        uint256 id = trig.count();
+        uint256 g = gasleft();
+        trig.fire(id);
+        used = g - gasleft();
+        assertEq(trig.count(), id + 1, "next close scheduled");
+    }
+
+    function test_triggerCloseGasFlatAndUnderCap() public {
+        uint256 small = _fireGas(1);
+        uint256 large = _fireGas(20);
+        emit log_named_uint("round close via Trigger, 3 notes", small);
+        emit log_named_uint("round close via Trigger, 60 notes", large);
+        assertLt(large, 2_000_000, "under Flap's callback gas cap");
+        assertLt(large, small + 20_000, "does not grow with holders");
+    }
+
     function test_gasRing16And32() public {
         // 32 notes, ring sizes 16 and 32
         _shield(vault, alice, MA, 16);

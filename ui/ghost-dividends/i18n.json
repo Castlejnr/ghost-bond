@@ -33,7 +33,7 @@
     "labels.ringSize": "Ring size",
     "labels.marketPhase": "Market phase",
     "labels.riskStatus": "Risk status",
-    "hints.nextClose": "Anyone can close a due epoch; the Flap Trigger does it automatically.",
+    "hints.nextClose": "Flap Trigger Service closes each round after this time, with no bot to run. It can be a little late. Anyone can also close a round once it's due.",
     "hints.ghostKey": "One secret controls all your notes in this vault. It never leaves this page and is never sent anywhere. Without it your dividends can't be claimed.",
     "hints.shield": "Each note locks {size} {symbol}. You can take tokens back any time; a note starts earning from the next epoch.",
     "hints.claim": "Claims for epoch {epoch} are open until the next epoch closes. Unclaimed shares roll into the next round.",
@@ -110,7 +110,9 @@
     "states.privacyFair": "fair",
     "states.privacyWeak": "weak, wait for more holders",
     "states.autoSigning": "Signing {done} of {total}",
-    "hints.payoutWallet": "Pay out to a wallet that has never touched the one you hold with. A new wallet for each batch, and claiming a while after the round closes, both make you harder to spot."
+    "hints.payoutWallet": "Pay out to a wallet that has never touched the one you hold with. A new wallet for each batch, and claiming a while after the round closes, both make you harder to spot.",
+    "actions.retryClose": "Retry round close",
+    "hints.retryClose": "Flap Trigger Service tried to close this round and the call failed. Anyone can retry it."
   },
   "zh": {
     "title": "幽灵分红",
@@ -146,7 +148,7 @@
     "labels.ringSize": "环大小",
     "labels.marketPhase": "市场阶段",
     "labels.riskStatus": "风险状态",
-    "hints.nextClose": "到期后任何人都可以结算；Flap Trigger 会自动结算。",
+    "hints.nextClose": "Flap Trigger Service 会在此时间之后自动结算本轮，无需机器人，可能略有延迟。到期后任何人也都可以结算。",
     "hints.ghostKey": "一个密钥控制你在此金库的所有份额。它不会离开本页面，也不会发送到任何地方。没有它就无法领取分红。",
     "hints.shield": "每个份额锁定 {size} {symbol}。你可以随时取回代币；份额从下一个周期开始计息。",
     "hints.claim": "第 {epoch} 周期的领取在下个周期结算前开放。未领取的分红滚入下一轮。",
@@ -223,6 +225,8 @@
     "states.privacyFair": "一般",
     "states.privacyWeak": "弱，建议等待更多持有人",
     "states.autoSigning": "正在签署第 {done} / {total} 笔",
-    "hints.payoutWallet": "请领取到从未与持仓钱包有过往来的钱包。每批使用新钱包，并在轮次结束一段时间后再领取，更难被识别。"
+    "hints.payoutWallet": "请领取到从未与持仓钱包有过往来的钱包。每批使用新钱包，并在轮次结束一段时间后再领取，更难被识别。",
+    "actions.retryClose": "重试结算本轮",
+    "hints.retryClose": "Flap Trigger Service 尝试结算本轮但调用失败。任何人都可以重试。"
   }
 }

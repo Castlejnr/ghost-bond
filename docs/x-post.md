@@ -15,7 +15,7 @@ Live on BNB testnet 👇
 
 ## Reply 1
 
-How the claim works: you shield tokens as notes. Each round the vault splits trading tax across the notes. You prove "one of these notes is mine" and get paid at a new wallet, with a relayer paying the gas.
+How it works: you shield tokens as notes. Each round, Flap Trigger Service closes the round by itself (no bot) and the vault splits trading tax across the notes. You prove "one of these notes is mine" and get paid at a new wallet, with a relayer paying the gas.
 
 [video link]
 

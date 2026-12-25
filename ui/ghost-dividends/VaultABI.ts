@@ -12,5 +12,14 @@ export const ghostVaultAbi = parseAbi([
   "function shield(uint256[] pubkeys)",
   "function unshield(uint256 noteId)",
   "function closeEpoch()",
+  "function triggerService() view returns (address)",
+  "function hasPendingTrigger() view returns (bool)",
+  "function pendingTriggerId() view returns (uint256)",
   "function claim(uint256 epoch, uint256[] ring, uint256[2] keyImage, uint256 c0, uint256[] s, address recipient, uint256 fee)",
+]);
+
+// Flap Trigger Service: closes rounds on time. A callback that fails is marked FAILED, and anyone may retry it.
+export const triggerServiceAbi = parseAbi([
+  "function getRequest(uint256 requestId) view returns ((address requester, uint64 executeAfter, uint8 status, uint128 feePaid))",
+  "function retryTrigger(uint256 requestId)",
 ]);

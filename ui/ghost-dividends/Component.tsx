@@ -22,7 +22,7 @@ import {
   TxButton,
   type TxButtonState,
 } from "@/src/ui";
-import { ghostVaultAbi } from "./VaultABI";
+import { ghostVaultAbi, triggerServiceAbi } from "./VaultABI";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Ghost ring signer: BN254 G1 in plain BigInt, mirrors GhostRing.sol.
@@ -260,6 +260,8 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
   const [autoQueue, setAutoQueue] = useState<{ epoch: string; kx: string }[] | null>(null);
   const [autoBusy, setAutoBusy] = useState(false);
   const [autoProgress, setAutoProgress] = useState<string | null>(null);
+  const [failedTriggerId, setFailedTriggerId] = useState<bigint | null>(null);
+  const [retrying, setRetrying] = useState(false);
 
   const [shieldState, setShieldState] = useState<TxButtonState>("idle");
   const [busyNote, setBusyNote] = useState<string | null>(null);
@@ -355,6 +357,55 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
       .then((j: { fee?: string } | null) => setRelayerFee(j && j.fee ? BigInt(j.fee) : null))
       .catch(() => setRelayerFee(null));
   }, []);
+
+  // If Flap's Trigger callback for this round failed, the request is marked FAILED and anyone may retry it.
+  const loadTrigger = useCallback(async () => {
+    try {
+      const pending = await sdk.readContract<boolean>({ contract: "vault", address: context.vaultAddress, abi: ghostVaultAbi, functionName: "hasPendingTrigger" });
+      if (!pending) {
+        setFailedTriggerId(null);
+        return;
+      }
+      const id = await sdk.readContract<bigint>({ contract: "vault", address: context.vaultAddress, abi: ghostVaultAbi, functionName: "pendingTriggerId" });
+      const req = await sdk.readContract<{ status: number }>({
+        contract: "trigger",
+        address: "0x560E9830926C9e0EB98a59c6b9902383Fc0D9Eb2",
+        abi: triggerServiceAbi,
+        functionName: "getRequest",
+        args: [id],
+      });
+      setFailedTriggerId(Number(req.status) === 2 ? id : null);
+    } catch {
+      setFailedTriggerId(null);
+    }
+  }, [context.vaultAddress, sdk]);
+
+  useEffect(() => {
+    void loadTrigger();
+  }, [loadTrigger, status]);
+
+  async function retryClose() {
+    if (failedTriggerId === null) return;
+    setError(null);
+    setRetrying(true);
+    try {
+      const sim = await sdk.simulateContract({
+        contract: "trigger",
+        address: "0x560E9830926C9e0EB98a59c6b9902383Fc0D9Eb2",
+        abi: triggerServiceAbi,
+        functionName: "retryTrigger",
+        args: [failedTriggerId],
+      });
+      const hash = await sdk.writeContract(sim.request);
+      await sdk.waitForTx(hash);
+      sdk.notify.success(t("messages.epochClosed"));
+      await load();
+    } catch (e) {
+      setError(handleTxError(e, txErrors));
+    } finally {
+      setRetrying(false);
+    }
+  }
 
   const loadAutoQueue = useCallback(async () => {
     try {
@@ -793,6 +844,12 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
               <Button className="mt-2 w-full" variant="outline" loading={closing} disabled={!walletReady || !closeDue} onClick={() => void closeEpoch()}>
                 {closeDue ? t("actions.closeEpoch") : t("states.notDue")}
               </Button>
+              {failedTriggerId !== null ? (
+                <Button className="mt-2 w-full" variant="secondary" loading={retrying} disabled={!walletReady} onClick={() => void retryClose()}>
+                  {t("actions.retryClose")}
+                </Button>
+              ) : null}
+              {failedTriggerId !== null ? <p className="mt-1 text-xs font-medium leading-5 text-[#7c8899]">{t("hints.retryClose")}</p> : null}
             </div>
           </div>
 

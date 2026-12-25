@@ -14,12 +14,16 @@ Tax-dividend tokens leak their holders. Every payout is a public transfer from t
 ## What Ghost Dividends does
 
 1. **Shield.** Any holder, including market buyers, locks tokens into the vault as fixed-size *notes* (for example 1,000,000 tokens each). Each note carries a fresh *ghost public key*; only the holder knows its secret. One backed-up *ghost key* derives the secrets for all of their notes.
-2. **Earn.** The token's tax arrives at the vault as BNB (`receive()`, no external calls). Revenue is pooled per epoch; when the epoch closes (Flap Trigger, or anyone once due) the pool is split evenly across every note that was shielded for the whole epoch. Any other BNB sent in — like the Sealed Dev Bond's early-exit penalty — is pooled and paid the same way.
+2. **Earn.** The token's tax arrives at the vault as BNB (`receive()`, no external calls). Revenue is pooled per epoch; when the epoch closes (Flap Trigger Service, or anyone once due) the pool is split evenly across every note that was shielded for the whole epoch. Any other BNB sent in — like the Sealed Dev Bond's early-exit penalty — is pooled and paid the same way.
 3. **Ghost claim.** To collect a note's share, the holder signs a *linkable ring signature* over a ring of eligible notes (theirs plus up to 15 others), naming any payout wallet. The vault checks the proof on-chain and pays that wallet. The proof shows "one of these notes is mine" without revealing which.
 4. **Exit.** A holder can unshield a note at any time; tokens return to the owner and the note stops earning from that epoch.
 5. **Or claim automatically.** A holder can sign claims for the next 1 to 12 rounds at once. Each round's base point H_e is fixed in advance, so these signatures are valid before the round even starts. The relayer keeps them and sends each one when its round closes, like an auto-send, and the holder never has to come back. It checks every claim against the vault before keeping it, and dry-runs it before sending.
 
 Unclaimed shares roll into the next epoch, so nothing gets stuck.
+
+### Rounds run on Flap Trigger Service
+
+Each close asks Flap Trigger Service to close the next round after its time, paying the service fee (read with `getFee()` every time) from the vault's own revenue, and holding that fee back before it splits the round. The callback checks its caller and request id, handles late delivery, and does a fixed amount of work: about 200k gas with 3 notes or 60, a tenth of the service's 2,000,000 cap (`test_triggerCloseGasFlatAndUnderCap`). If a callback ever fails, the request is marked FAILED and anyone can call `retryTrigger`; the panel shows Retry round close, and the claim relayer retries on its own. `closeEpoch()` stays open to anyone as the last fallback.
 
 ## The zero-knowledge part
 
