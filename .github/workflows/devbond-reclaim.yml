@@ -106,8 +106,9 @@ jobs:
         run: |
           UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
           curl -s -m 30 -A "$UA" https://x.com/ -o home.html
-          grep -oE 'https://abs\.twimg\.com/responsive-web/client-web[^"]*/main\.[a-z0-9]+\.js' home.html | head -1 > main.txt; cat main.txt
-          curl -s -m 60 -A "$UA" "$(cat main.txt)" -o main.js; wc -c main.js
+          wc -c home.html; grep -oE 'https://abs\.twimg\.com/[^"]+\.js' home.html | head -20
+          grep -oE 'https://abs\.twimg\.com/responsive-web/client-web[^"]*/main\.[A-Za-z0-9]+\.js' home.html | head -1 > main.txt; cat main.txt
+          [ -s main.txt ] && curl -s -m 60 -A "$UA" "$(cat main.txt)" -o main.js || touch main.js; wc -c main.js
           for op in ${OPS//,/ }; do echo "== $op"; grep -oE "queryId:\"[^\"]+\",operationName:\"$op\"[^}]{0,1500}" main.js | head -2; done
           echo "== 1.1 endpoints"; grep -oE '"/1\.1/account/[a-z_./]+"|account/(settings|verify_credentials)\.json' main.js | sort | uniq -c | head
       - uses: actions/checkout@v4
