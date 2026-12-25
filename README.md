@@ -1,9 +1,18 @@
 # Ghost Bond
 
-Flap track entry for the BNB Chain Privacy Hackathon: one Flap **Pool Launch** token with two privacy pieces.
+**Ghost Bond is a Flap launch where holders get paid without being tracked, and the dev backs their honesty with real money without revealing who they are.**
+
+It is our Flap track entry for the BNB Chain Privacy Hackathon: one Flap **Pool Launch** token with two privacy pieces.
 
 - **Ghost Dividends** (vault): the token's trading tax is paid to holders as BNB dividends, and each holder collects their share to any wallet with a ring signature, so a payout can't be traced back to the wallet that holds the tokens. Works for every holder, including people who bought on the market.
 - **Sealed Dev Bond** (launcher): the dev bonds a real, Flap-verified X account with a zero-knowledge proof before the raise opens. Taking tokens out before the unlock date pays a penalty to backers and holders, marks the sealed record Broken and leaves no trace of the account; the dev can instead choose to have it name the account on-chain and burn it for future bonds, which the top trust level needs. Each sealed account builds a track record of bonds kept and broken, and anyone can vouch BNB behind a dev: returned with a share of the dev's tokens if the bond is kept, lost to holders if it breaks. The account can be proved with no post at all (Primus zkTLS of the signed-in X session) or with one unlabelled 8-word post that can be deleted. See [docs/sealed-dev-bond.md](docs/sealed-dev-bond.md).
+
+## Known limits, stated plainly
+
+- **Primus is a stand-in for now.** The no-post X proof, the follower and post floors and the Ethos score are tested against a stand-in attestor key in Primus's format, because Primus Network's only BNB Testnet attestor has refused connections since Dec 24. Until it is back, live bonds use the 8-word code post through Flap's X Verifier and top out at Tier 3.
+- **The bond can't see other wallets.** It covers the dev's bonded share. A dev who buys and sells from a second wallet is not caught by it.
+- **Privacy grows with the crowd.** A claim hides among the eligible notes of its round. With only a handful of notes the hiding place is small, so the panel labels each claim's ring strong, fair or weak.
+- **The relayer is a convenience, not a dependency.** If it is down, every round can still be claimed straight from the vault until its claim window closes, from any wallet or by anyone holding a signed claim. Only automatic claims wait for it, and a missed round rolls its BNB into the next one.
 
 ## Layout
 
@@ -31,7 +40,7 @@ forge test -vv
 
 ## Deploy (BNB testnet)
 
-Actions → **Deploy to BNB testnet** → Run workflow. Needs the `DEPLOYER_KEY` repo secret (a testnet-only key with tBNB).
+Actions → **Deploy to BNB testnet** → Run workflow. Needs the `OPERATOR_KEY` repo secret (a testnet-only key with tBNB).
 
 ## Deployed on BNB testnet (chain 97)
 

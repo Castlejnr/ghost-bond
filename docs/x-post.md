@@ -4,11 +4,7 @@ Post from your own account. Replace the bracketed links before posting, and tag 
 
 ## Main post
 
-Tax token dividends are public: who holds, who earns, how much.
-
-Ghost Bond on @[Flap] changes that:
-• claim your share to a fresh wallet with a ZK ring proof
-• the dev bonds a real X account, sealed unless they break the bond
+Ghost Bond is a launch on @[Flap] where holders get paid without being tracked, and the dev backs their honesty with real money without revealing who they are.
 
 Live on BNB testnet 👇
 [Flap preview link]

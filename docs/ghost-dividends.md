@@ -1,11 +1,13 @@
 # Ghost Dividends — private tax dividends for every holder
 
+_Ghost Bond is a Flap launch where holders get paid without being tracked, and the dev backs their honesty with real money without revealing who they are. This page covers the holder side; the dev side is in [sealed-dev-bond.md](sealed-dev-bond.md)._
+
 **One line:** private Vault claims for every holder: a Flap vault that turns a token's trading tax into BNB dividends that every holder can collect to a brand-new wallet, with a zero-knowledge ring proof, so nobody can tell which holder each payout belongs to.
 
 ## Flap bonus items covered
 
 - **Private Vault claims** (named in Flap's bonus list): every dividend claim from the vault is private. A zero-knowledge ring proof shows the claimer owns one of the shielded notes without revealing which, and pays out to any fresh wallet.
-- **Hidden developer identity** (Sealed Dev Bond, the launch side of this entry): the dev's X account stays sealed behind a zero-knowledge proof and is only revealed if they break a rule the contract can check.
+- **Hidden developer identity** (Sealed Dev Bond, the launch side of this entry): the dev's X account stays sealed behind a zero-knowledge proof and a broken rule costs them real money and marks the record Broken, without naming the account unless the dev chose that at launch.
 
 ## The problem
 
@@ -51,7 +53,7 @@ Payout wallets never need BNB first: the claim fixes a relayer fee, any relayer 
 
 Automatic claims trade a little privacy for convenience: every round you sign pays the same wallet, so those rounds can be linked to each other (not to your notes). Use separate payout wallets per batch if that matters to you.
 
-The anonymity set per claim is the ring (all eligible notes up to 16, otherwise 15 random decoys plus your own). Fixed note sizes mean every claim in an epoch pays the same amount, so amounts don't give holders away.
+The anonymity set per claim is the ring (all eligible notes up to 16, otherwise 15 random decoys plus your own). This is the honest weak spot: with only a few holders shielded, a claim hides among only a few notes, so the panel shows each ring as strong, fair or weak before you sign. Fixed note sizes mean every claim in an epoch pays the same amount, so amounts don't give holders away.
 
 ## Flap building blocks used
 
@@ -60,9 +62,19 @@ The anonymity set per claim is the ring (all eligible notes up to 16, otherwise 
 - **Flap UI template:** a Vault UI package (`ui/ghost-dividends`) with the ring signer built in, en and zh.
 - **Spec rules:** `receive()` under 100k gas, literal bilingual revert strings, no privileged parameters, no commission.
 
+## How we checked the proof
+
+A home-made proof needs outside checking, so we checked ours against code we didn't write.
+
+- **Against a reference library.** `sdk/crosscheck.ts` rebuilds the verifier from scratch on `@noble/curves` (a widely used, audited elliptic-curve library) and runs 613 checks in CI: the curve constants, 200 random point additions and multiplications, 100 hash-to-curve points landing on the curve, our signatures verifying under the independent verifier for rings of 1 to 32, every tampered field (message, ring member, key image, a response) failing, and the same note giving the same key image in a round.
+- **What it found.** Our first version left the key image out of the hash that ties the proof together (a "weak Fiat–Shamir" challenge). When a note was alone in its ring, its holder could have solved for a fresh key image on every try and claimed the same round again and again. The vault contract accepted such a forged proof. We fixed it by hashing the key image into every step (`c = H(m, I, L, R)`), in the contract, the SDK, the relayer and the panel, and redeployed the vault factory. `test_ringOfOneCannotMintSecondKeyImage` now builds that exact forgery and the contract refuses it; the cross-check keeps it from coming back.
+- **Browser and chain checked against each other.** Every signature in the Foundry tests comes from the same TypeScript signer the Flap panel uses, so a mismatch between browser and contract fails the build.
+
+This is not a formal audit. It is the same construction as Monero-style linkable ring signatures, checked by an independent implementation.
+
 ## Testing
 
-44 Foundry tests (shared suite run against both the Pool Launch and bonding-curve factories) cover: epoch split and carry-over, every note claiming once, double claims blocked even with a new ring and recipient, recipient and fee can't be swapped, outsiders can't sign, ring members must be eligible, unshielding stops earnings, unclaimed shares rolling forward, key images changing per epoch, Trigger scheduling and replay protection, extra inflows paid like tax, and `receive()` gas. Signatures in the tests come from the same TypeScript signer the UI uses, so the browser code and the on-chain verifier are checked against each other.
+50 Foundry test runs (one shared suite run against both the Pool Launch and bonding-curve factories) cover: epoch split and carry-over, every note claiming once, double claims blocked even with a new ring and recipient, recipient and fee can't be swapped, outsiders can't sign, ring members must be eligible, unshielding stops earnings, unclaimed shares rolling forward, key images changing per epoch, Trigger scheduling and replay protection, extra inflows paid like tax, `receive()` gas, Trigger closes that stay flat and under the gas cap, rounds that keep scheduling after paying out everything, and the ring-of-one forgery being refused. Signatures in the tests come from the same TypeScript signer the UI uses, so the browser code and the on-chain verifier are checked against each other.
 
 ## Design defaults
 
