@@ -180,3 +180,9 @@ $("copy-proof").addEventListener("click", async () => { await navigator.clipboar
 $("dl-proof").addEventListener("click", () => download("bond-proof.json", state.bond));
 $("dl-secret").addEventListener("click", () => download("bond-secret.json", state.secretFile));
 refresh();
+
+// for the CI browser test: prove from given inputs with the page's own bundle
+window.__sealedBondProve = async (inputs) => {
+  const [{ proveBond }, { default: circuit }] = await Promise.all([import("./prover.js"), import("../../circuits/sealed_bond/target/sealed_bond.json")]);
+  return proveBond(circuit, inputs);
+};
