@@ -173,7 +173,16 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
         _fill(l, 10 ether);
         vm.warp(l.unlockAt());
         uint256 before = dev.balance;
-        l.settle();
+        if (l.triggerRequestId() != 0) {
+            // the release runs as Flap Trigger Service's callback, which gets at most 2,000,000 gas
+            uint256 g = gasleft();
+            vm.prank(TRIGGER_TESTNET);
+            l.trigger{gas: 2_000_000}(l.triggerRequestId());
+            emit log_named_uint("gas: release as the Trigger callback (cap 2,000,000)", g - gasleft());
+            assertLt(g - gasleft(), 1_000_000, "release stays well under the Trigger callback cap");
+        } else {
+            l.settle();
+        }
         vm.startPrank(carol);
         l.withdrawVouch();
         vm.stopPrank();

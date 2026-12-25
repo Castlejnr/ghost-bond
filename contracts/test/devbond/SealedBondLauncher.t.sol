@@ -366,7 +366,10 @@ contract SealedBondLauncherTest is Test {
         l.settle();
         vm.warp(l.unlockAt());
         uint256 c0 = creator.balance;
+        uint256 g = gasleft();
         trig.fire(1);
+        emit log_named_uint("gas: release through the Trigger callback", g - gasleft());
+        assertLt(g - gasleft(), 1_000_000, "under the 2,000,000 Trigger callback cap with room to spare");
         assertEq(uint256(l.phase()), 2);
         assertEq(IERC20Lite(l.token()).balanceOf(creator), 100_000 ether);
         assertEq(creator.balance - c0, 1 ether);

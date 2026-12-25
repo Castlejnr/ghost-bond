@@ -753,6 +753,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
                 </div>
               )}
               {phase === 0n && <p style={muted}>{m.saleEnds} {dateOf(deadline, locale, m.unknown)}</p>}
+              {phase === 1n && unlockAt !== null && now >= unlockAt && <p style={muted}>{m.releaseWaiting}</p>}
             </div>
 
             {canTransact && (

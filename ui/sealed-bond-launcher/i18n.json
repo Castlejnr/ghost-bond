@@ -74,7 +74,7 @@
     "storyBroken": "The dev took their tokens out early. They had put their X account on the line, so it is now public, and backers and holders received the penalty.",
     "storyMissed": "The raise missed its target. Backers can take their BNB back.",
     "bondTokens": "Dev tokens locked",
-    "unlockAt": "Unlocks",
+    "unlockAt": "Unlocks after",
     "notYet": "After launch",
     "revealedTitle": "Revealed X account",
     "revealedHint": "Open this link to see the dev's account.",
@@ -90,7 +90,7 @@
     "refund": "Refund",
     "settle": "Release kept bond",
     "contributeReview": "The contribution that fills the target launches the token.",
-    "settleReview": "The unlock date has passed: this returns the dev's tokens and stake. Anyone can send it.",
+    "settleReview": "The unlock date has passed. Flap's Trigger Service releases the bond on its own soon after; if it hasn't yet, anyone can send this to return the dev's tokens and stake now.",
     "confirmTransaction": "Confirm in wallet",
     "back": "Back",
     "refresh": "Refresh",
@@ -193,7 +193,8 @@
     "postsWord": "posts",
     "devControls": "Dev controls",
     "devControlsText": "no bonded tokens until {date} (they sit in this Launcher), no minting (Flap's standard token), and no liquidity (Flap's Pool Launch adds it). No one can change these rules; only Flap's Guardian can upgrade the contracts.",
-    "unlockAfterLaunch": "the unlock date set at launch"
+    "unlockAfterLaunch": "the unlock date set at launch",
+    "releaseWaiting": "Past the unlock date: Flap's Trigger Service releases this bond on its own. If it hasn't run yet, anyone can release it below."
   },
   "zh": {
     "network": "BSC 测试网",
@@ -270,7 +271,7 @@
     "storyBroken": "开发者提前取出了代币。他们把 X 账号押了上去，因此账号已公开，出资者和持有者获得了罚没。",
     "storyMissed": "众筹未达目标，出资者可以取回 BNB。",
     "bondTokens": "锁定的开发者代币",
-    "unlockAt": "解锁时间",
+    "unlockAt": "解锁时间之后",
     "notYet": "发射后",
     "revealedTitle": "已公开的 X 账号",
     "revealedHint": "打开此链接查看开发者的账号。",
@@ -286,7 +287,7 @@
     "refund": "退款",
     "settle": "释放守约担保",
     "contributeReview": "填满目标的那笔出资会发射代币。",
-    "settleReview": "已过解锁日：此操作退还开发者的代币和押金，任何人都可以发送。",
+    "settleReview": "已过解锁日。Flap 的 Trigger Service 会随后自动释放担保；若尚未执行，任何人都可以发送此操作，立即退还开发者的代币和押金。",
     "confirmTransaction": "在钱包中确认",
     "back": "返回",
     "refresh": "刷新",
@@ -389,7 +390,8 @@
     "postsWord": "帖子",
     "devControls": "开发者能控制",
     "devControlsText": "在 {date} 前没有担保代币（存放在此 Launcher 中）、不能增发（Flap 标准代币）、不控制流动性（由 Flap 的 Pool Launch 添加）。没人能改这些规则；只有 Flap 的 Guardian 能升级合约。",
-    "unlockAfterLaunch": "发射时设定的解锁日"
+    "unlockAfterLaunch": "发射时设定的解锁日",
+    "releaseWaiting": "已过解锁日：Flap 的 Trigger Service 会自动释放这笔担保。如果还没执行，任何人都可以在下面释放。"
   },
   "ko": {
     "network": "BSC 테스트넷",
@@ -466,7 +468,7 @@
     "storyBroken": "개발자가 토큰을 조기 인출했습니다. X 계정을 걸었기 때문에 계정이 공개되었고, 후원자와 보유자가 벌금을 받았습니다.",
     "storyMissed": "모금이 목표에 못 미쳤습니다. 후원자는 BNB를 돌려받을 수 있습니다.",
     "bondTokens": "잠긴 개발자 토큰",
-    "unlockAt": "잠금 해제",
+    "unlockAt": "잠금 해제 이후",
     "notYet": "런치 후",
     "revealedTitle": "공개된 X 계정",
     "revealedHint": "이 링크로 개발자 계정을 볼 수 있습니다.",
@@ -482,7 +484,7 @@
     "refund": "환불",
     "settle": "지킨 담보 해제",
     "contributeReview": "목표를 채우는 참여가 토큰을 런치합니다.",
-    "settleReview": "잠금 해제일이 지났습니다. 개발자 토큰과 보증금을 돌려주며 누구나 보낼 수 있습니다.",
+    "settleReview": "잠금 해제일이 지났습니다. Flap Trigger Service가 곧 자동으로 담보를 해제합니다. 아직이라면 누구나 이것을 보내 개발자의 토큰과 보증금을 지금 돌려줄 수 있습니다.",
     "confirmTransaction": "지갑에서 확인",
     "back": "뒤로",
     "refresh": "새로고침",
@@ -585,6 +587,7 @@
     "postsWord": "게시물",
     "devControls": "개발자가 통제하는 것",
     "devControlsText": "{date}까지 담보 토큰 없음(이 Launcher에 보관), 발행 불가(Flap 표준 토큰), 유동성 없음(Flap Pool Launch가 추가). 아무도 이 규칙을 바꿀 수 없고 Flap의 Guardian만 계약을 업그레이드할 수 있습니다.",
-    "unlockAfterLaunch": "런치 때 정해지는 잠금 해제일"
+    "unlockAfterLaunch": "런치 때 정해지는 잠금 해제일",
+    "releaseWaiting": "잠금 해제일이 지났습니다. Flap Trigger Service가 이 담보를 자동으로 해제합니다. 아직 실행되지 않았다면 누구나 아래에서 해제할 수 있습니다."
   }
 }
