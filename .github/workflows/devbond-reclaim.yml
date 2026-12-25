@@ -47,24 +47,32 @@ jobs:
           Q: ${{ inputs.handle }}
         run: |
           B=https://build.reclaimprotocol.org
-          echo "== auth metadata"; curl -s -m 30 "$B/auth/.well-known/oauth-authorization-server" | head -c 3000; echo
-          echo "== register (https redirect)"
-          curl -s -m 30 -X POST "$B/auth/oauth2/register" -H 'content-type: application/json' \
-            -d '{"client_name":"Ghost Bond setup","redirect_uris":["https://ghostbond.vercel.app/api/reclaim-setup"],"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],"response_types":["code"],"scope":"openid profile email offline_access"}' \
-            | python3 -c 'import sys,json; d=json.load(sys.stdin); print({k:(v if k!="client_secret" else "(hidden)") for k,v in d.items()})' || true
-          echo "== providers q=$Q"
-          curl -s -m 30 "$B/providers?q=$Q&limit=50" -o prov.json -w "status %{http_code}\n"
-          python3 - <<'PY'
+          echo "== auth metadata"; curl -s -m 30 "$B/auth/.well-known/oauth-authorization-server" | head -c 300; echo
+          for q in ${Q//,/ }; do
+            for page in 1 2 3; do
+              url="$B/providers?q=$q"; [ -n "$CUR" ] && url="$url&cursor=$CUR"
+              curl -s -m 30 -H 'accept: application/json' "$url" -o prov.json
+              python3 - <<'PY'
           import json
           d=json.load(open("prov.json"))
-          items=d.get("data",d) if isinstance(d,dict) else d
-          if isinstance(items,dict): items=items.get("items") or items.get("providers") or [items]
-          for p in items[:60]:
-              print(json.dumps(p)[:600])
+          def items(x):
+              if isinstance(x,list): return x
+              for k in ("data","items","providers","results"):
+                  if isinstance(x,dict) and k in x: return items(x[k])
+              return []
+          its=items(d)
+          print("count",len(its), "keys", list(d.keys()) if isinstance(d,dict) else "")
+          open("ids.txt","w").write(" ".join(str(p.get("id")) for p in its))
+          nxt=(d.get("nextPageCursor") or (d.get("data") or {}).get("nextPageCursor") if isinstance(d.get("data"),dict) else d.get("nextPageCursor")) if isinstance(d,dict) else None
+          open("cur.txt","w").write(nxt or "")
+          for p in its: print(json.dumps({k:p.get(k) for k in ("id","title","domain","primaryDataPoint","dataPoints","description")})[:700])
           PY
-          for id in $(python3 -c 'import json;d=json.load(open("prov.json"));i=d.get("data",d);i=i.get("items",i) if isinstance(i,dict) else i;print(" ".join(p.get("id","") for p in i[:60]))'); do
-            echo "== provider $id"
-            curl -s -m 30 "$B/providers/$id" | python3 -c 'import sys,json; d=json.load(sys.stdin); d=d.get("data",d); v=d.get("liveVersion") or d.get("version") or {}; print(d.get("title") or d.get("name"), "|", v.get("initialUrl"), "|", [ (r.get("url"), [m.get("value") for m in r.get("responseMatches",[])][:6], [x.get("jsonPath") or x.get("regex") for x in r.get("responseRedactions",[])][:6]) for r in v.get("requests",[])][:4], "|", json.dumps(d.get("dataPoints") or v.get("dataPoints"))[:400])' || true
+              for id in $(cat ids.txt); do
+                curl -s -m 30 -H 'accept: application/json' "$B/providers/$id" > one.json
+                python3 -c 'import json;d=json.load(open("one.json"));d=d.get("data",d);s=json.dumps(d);print("== provider",d.get("id"),d.get("title"));import re;print("  urls:",sorted(set(re.findall(r"https://[a-zA-Z0-9./_-]*x\.com[a-zA-Z0-9./_?=&%-]*|https://[a-zA-Z0-9./_-]*twitter\.com[a-zA-Z0-9./_?=&%-]*",s)))[:12]);print("  json:",s[:1500])' || true
+              done
+              CUR=$(cat cur.txt); [ -z "$CUR" ] && break
+            done
           done
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
