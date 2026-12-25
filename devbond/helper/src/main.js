@@ -1,10 +1,9 @@
 // Bond helper page: the same steps as `bond.mjs identity` and `bond.mjs prove --x-session`, in the dev's browser.
-// The X account check comes from Reclaim's QR flow; the request config is signed by our server, which never
-// sees the proof (the browser polls Reclaim for it), the handle or any secret.
+// The X account check runs in Reclaim's own page (QR or link). Our server only opens the session and passes the
+// result through from Reclaim to this page; it stores nothing, and the proof is checked by the bond circuit.
 import { createPublicClient, http, parseAbi, getAddress, isAddress, toHex } from "viem";
 import { bscTestnet } from "viem/chains";
 import QRCode from "qrcode";
-import { ReclaimProofRequest } from "@reclaimprotocol/js-sdk";
 import { newSecret, proverInputs, xSessionInputs, burnTagOf, dateToXIdBound } from "../../cli/lib.mjs";
 
 const FACTORY = "0xbcA6AA777D0F1D124E8Dd74765480f6e0A0B7501"; // devbond/DEPLOYMENTS.md
@@ -88,45 +87,89 @@ $("restore-identity").addEventListener("change", async (e) => {
 });
 $("backup-identity").addEventListener("click", () => download("bond-identity.json", { idSecret: state.idSecret }));
 
-// 3. X account through Reclaim's QR flow
+// 3. X account through Reclaim's own page
+const b64urlJson = (s) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))));
+// The signed result's request proofs, in the claimData + signatures shape the circuit's JS checks read.
+export function proofsOf(result) {
+  const jws = typeof result === "string" ? JSON.parse(result) : result;
+  if (!jws?.payload) throw new Error("Reclaim sent no signed result.");
+  const payload = b64urlJson(jws.payload);
+  if (payload.verification_session?.status !== "success") throw new Error("The X check didn't finish.");
+  return (payload.results ?? []).flatMap((r) => (r.requests ?? []).map((q) => q.proof)).filter(Boolean);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitForResult(sessionId) {
+  const until = Date.now() + 20 * 60 * 1000;
+  while (Date.now() < until) {
+    const r = await fetch(`/api/reclaim-result?session=${sessionId}`, { cache: "no-store" });
+    if (!r.ok) throw new Error(`Couldn't read the X check (${r.status}).`);
+    const j = await r.json();
+    if (j.status === "success") return j.result;
+    if (j.status !== "pending") throw new Error(`The X check ended: ${j.status}.`);
+    await sleep(3000);
+  }
+  throw new Error("The X check timed out. Start it again.");
+}
+
+async function useX(result, sessionId) {
+  const proofs = proofsOf(result);
+  let x = null, last = null;
+  for (const p of proofs) {
+    try { x = await xSessionInputs(p); state.xProof = p; break; } catch (e) { last = e; }
+  }
+  if (!x) throw last ?? new Error("Reclaim's result has no X account proof.");
+  state.x = x;
+  sessionStorage.removeItem("sealed-bond-x-session");
+  // tell Reclaim this page has the result, so it's deleted there too
+  fetch("/api/reclaim-result", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session: sessionId, ack: true }) }).catch(() => {});
+  $("qr-box").hidden = true;
+  const res = $("x-result");
+  res.textContent = `Checked @${x.xHandle}: ${x.followers.toLocaleString()} followers, ${x.posts.toLocaleString()} posts. This stays on this page.`;
+  res.hidden = false;
+  $("min-followers").max = x.followers;
+  $("min-posts").max = x.posts;
+  $("min-followers").value = Math.min(Number($("min-followers").value), x.followers);
+  $("min-posts").value = Math.min(Number($("min-posts").value), x.posts);
+  mark("step-x", true, "Proved");
+}
+
+async function runX(sessionId, url) {
+  if (url) {
+    await QRCode.toCanvas($("qr"), url, { width: 240, margin: 0 });
+    $("qr-link").href = url;
+    $("qr-box").hidden = false;
+  }
+  await useX(await waitForResult(sessionId), sessionId);
+}
+
 $("start-x").addEventListener("click", async () => {
   clearError();
   if (!state.creator) return fail("Set the launch wallet first.");
   $("start-x").disabled = true;
   try {
-    const r = await fetch(`/api/reclaim-config?creator=${state.creator}`);
-    if (!r.ok) throw new Error(r.status === 503 ? "The Reclaim keys aren't set up on this server yet." : `Couldn't start the check (${r.status}).`);
-    const { config } = await r.json();
-    const req = await ReclaimProofRequest.fromJsonString(config);
-    const url = await req.getRequestUrl();
-    await QRCode.toCanvas($("qr"), url, { width: 240, margin: 0 });
-    $("qr-link").href = url;
-    $("qr-box").hidden = false;
-    await req.startSession({
-      onSuccess: async (proof) => {
-        try {
-          const p = Array.isArray(proof) ? proof[0] : proof;
-          const x = await xSessionInputs(p);
-          state.xProof = p;
-          state.x = x;
-          $("qr-box").hidden = true;
-          const res = $("x-result");
-          res.textContent = `Checked @${x.xHandle}: ${x.followers.toLocaleString()} followers, ${x.posts.toLocaleString()} posts. This stays on this page.`;
-          res.hidden = false;
-          $("min-followers").max = x.followers;
-          $("min-posts").max = x.posts;
-          $("min-followers").value = Math.min(Number($("min-followers").value), x.followers);
-          $("min-posts").value = Math.min(Number($("min-posts").value), x.posts);
-          mark("step-x", true, "Proved");
-        } catch (e) { fail(e); }
-      },
-      onError: (e) => { $("qr-box").hidden = true; fail(e); $("start-x").disabled = false; },
-    });
+    const r = await fetch("/api/reclaim-session", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ creator: state.creator }) });
+    if (!r.ok) throw new Error(r.status === 503 ? "The X check isn't set up on this server yet." : `Couldn't start the check (${r.status}).`);
+    const { sessionId, verificationUrl } = await r.json();
+    sessionStorage.setItem("sealed-bond-x-session", JSON.stringify({ sessionId, verificationUrl, creator: state.creator }));
+    await runX(sessionId, verificationUrl);
   } catch (e) {
+    $("qr-box").hidden = true;
     fail(e);
     $("start-x").disabled = false;
   }
 });
+
+// a reload while the check is open picks the same session back up
+{
+  const saved = JSON.parse(sessionStorage.getItem("sealed-bond-x-session") || "null");
+  if (saved?.sessionId) queueMicrotask(() => {
+    if (!state.creator) { $("creator").value = saved.creator; setCreator(saved.creator); }
+    if (state.creator !== saved.creator) return;
+    $("start-x").disabled = true;
+    runX(saved.sessionId, saved.verificationUrl).catch((e) => { $("qr-box").hidden = true; fail(e); $("start-x").disabled = false; });
+  });
+}
 
 // 5. bond proof, made here
 const STAGES = { chain: [10, "Reading the burned list and the X Verifier on BNB testnet…"], witness: [25, "Building the private inputs…"], prove: [45, "Making the proof. This takes a minute or two…"], check: [95, "Checking the proof…"] };

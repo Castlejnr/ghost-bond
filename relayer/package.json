@@ -4,7 +4,6 @@
   "private": true,
   "description": "Gas relayer for Ghost Dividends claims: submits ring-signed claims so payout wallets need no BNB",
   "dependencies": {
-    "@reclaimprotocol/js-sdk": "5.8.3",
     "@vercel/blob": "3.0.1",
     "@vercel/functions": "4.0.8",
     "viem": "2.58.15"

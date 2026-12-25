@@ -67,7 +67,7 @@ A sealed break leaves nothing about the account on-chain, so even someone who al
 
 ## The bond helper page (a dev tool, not the entry)
 
-Making a bond takes one page. The dev opens the bond helper on a computer, scans a QR code with their phone and signs in to X inside Reclaim's verifier, with nothing to install. The page then makes the bond proof in the dev's own browser, about two minutes on two CPU cores in CI, and hands `bond-proof.json` to the Sealed Bond launch form on Flap. The handle, the X ID and the secrets never leave that browser; our server only signs Reclaim's request and never sees the proof. The page lives outside the Flap mini-app only because Flap's template doesn't allow WebAssembly, which the prover needs. The entry itself is the Flap mini-app and its contracts; the helper page is a tool devs use before launching.
+Making a bond takes one page. The dev opens the bond helper on a computer, opens Reclaim's check (a QR code for the phone, or a link) and signs in to X there, with nothing to install. The page then makes the bond proof in the dev's own browser, about two minutes on two CPU cores in CI, and hands `bond-proof.json` to the Sealed Bond launch form on Flap. The secrets never leave that browser. What our server sees, stated plainly: it opens the Reclaim session, and Reclaim's signed result (which holds the handle, X ID and counts) passes through it once, in memory, on its way to the dev's page. It stores and logs none of it, and Reclaim deletes its copy once the page has it. The proof itself is checked by the bond circuit, not by our server. The page lives outside the Flap mini-app only because Flap's template doesn't allow WebAssembly, which the prover needs. The entry itself is the Flap mini-app and its contracts; the helper page is a tool devs use before launching.
 
 ## Flap building blocks
 
@@ -89,7 +89,7 @@ Making a bond takes one page. The dev opens the bond helper on a computer, scans
 | `devbond/verifier/` | generated UltraHonk verifier (17.6 KB runtime), linked libraries via the CREATE2 deployer |
 | `devbond/cli/` | dev tool: identity and 8-word code, X Verifier attestation, proof (either path), early-exit arguments |
 | `devbond/reclaim/` | Reclaim zkTLS: the signed-in X session (`xsession.mjs`), the Ethos score (`ethos.mjs`) and a no-secrets probe of the claim format (`probe.mjs`) |
-| `devbond/helper/` (served at `/bond/` on the relayer) | The bond helper page, a tool for devs: scan a Reclaim QR code, sign in to X on the phone, and the bond proof is made in the dev's own browser (noir_js + bb.js) |
+| `devbond/helper/` (served at `/bond/` on the relayer) | The bond helper page, a tool for devs: open Reclaim's check (QR or link), sign in to X, and the bond proof is made in the dev's own browser (noir_js + bb.js) |
 | `ui/sealed-bond-launcher/` | Flap Launcher UI |
 | `devbond/DEPLOYMENTS.md` | BNB Testnet addresses |
 
