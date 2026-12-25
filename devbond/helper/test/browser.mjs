@@ -16,6 +16,7 @@ try {
   await page.goto("http://localhost:4173/bond/");
   console.log("cross-origin isolated:", await page.evaluate(() => crossOriginIsolated), "threads:", await page.evaluate(() => navigator.hardwareConcurrency));
   const t0 = Date.now();
+  page.setDefaultTimeout(10 * 60 * 1000);
   const r = await page.evaluate((i) => window.__sealedBondProve(i), inputs);
   console.log(`browser proof in ${((Date.now() - t0) / 1000).toFixed(1)} s, ${(r.proof.length - 2) / 2} bytes`);
   mkdirSync(process.argv[3], { recursive: true });
