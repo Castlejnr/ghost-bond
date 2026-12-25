@@ -2,6 +2,8 @@
 
 The launch side of Ghost Bond: a Flap **Pool Launch Launcher** where the dev stakes a real X account on their own launch, without showing which account it is.
 
+**Ghost Bond is a Flap launch where holders get paid without being tracked, and the dev backs their honesty with real money without revealing who they are.**
+
 ## In plain words
 
 - **Backers** buy into the raise knowing a real, aged X account stands behind the dev. If the dev pulls their tokens out early, backers get part of the dev's tokens.
@@ -93,4 +95,4 @@ A sealed break leaves nothing about the account on-chain, so even someone who al
 - Fork tests against the live Pool Launch Portal on BNB Testnet: broken bond, kept bond, the full entry with the Ghost vault receiving tax and the forfeited stake, and the smallest raise the Portal accepts.
 - Burned list: Poseidon2 on-chain (vendored from zemse/poseidon2-evm) and in the circuit give the same empty root; a broken bond puts the account on the list; sorted inserts, duplicates and access are checked.
 - 28 circuit tamper checks: a wrong commitment, handle, creator, oracle, domain, type hash, tweet, account ID, a no-post attestation from another attestor, for another account or with a changed time, age bound, track-record ID or identity secret, an Ethos floor above the score, another attestor, a changed attestation time or score, a score claim with Ethos off, or a wrong burned-list root or low leaf makes the proof impossible. A bond without Ethos still proves.
-- Primus (Ethos score and the no-post X session): the circuit is tested with a stand-in attestor key in Primus's exact attestation format. Primus Network's BNB Testnet contracts answer (fee 0.0001 tBNB per attestation), but its one testnet attestor refused every connection on Dec 24, so live Primus attestations are still to come. The code-post path works live today.
+- **Primus, stated plainly:** the no-post X proof, the follower and post floors and the Ethos score are all tested against a stand-in attestor key in Primus's attestation format, because Primus Network's only BNB Testnet attestor refused every connection from Dec 24 on (its contracts answer, fee 0.0001 tBNB per attestation). Until it is back, the live path is the 8-word code post through Flap's X Verifier, which works on testnet today. Account floors need the no-post proof, so a post-path bond shows no floors and can reach Tier 2 only through an Ethos floor.
