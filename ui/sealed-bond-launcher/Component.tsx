@@ -208,6 +208,51 @@ function Status({ receipt, m }: { receipt: Submission | null; m: Messages }) {
   );
 }
 
+// ── Bond checks: one headline, then pass / caution / fail lines (borrowed from RugCheck's token report) ──
+type Check = { ok: "pass" | "warn" | "fail"; label: string; detail: string };
+const checkMark = { pass: "✓", warn: "!", fail: "✕" } as const;
+const checkColor = { pass: "#2e6b3f", warn: "#8a5a00", fail: wax } as const;
+
+function BondChecks({ checks, m }: { checks: Check[]; m: Messages }) {
+  const passed = checks.filter(c => c.ok === "pass").length;
+  return (
+    <section aria-label={m.checksTitle} style={{ display: "grid", gap: 8 }}>
+      <h3 style={{ margin: 0, fontSize: 16 }}>{m.checksTitle}: {passed} / {checks.length}</h3>
+      <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
+        {checks.map(c => (
+          <li key={c.label} style={{ display: "grid", gridTemplateColumns: "26px 1fr", gap: 8, alignItems: "start" }}>
+            <span aria-hidden="true" style={{ width: 22, height: 22, borderRadius: 11, display: "grid", placeItems: "center", fontWeight: 800, fontSize: 13, color: "#fff", background: checkColor[c.ok] }}>{checkMark[c.ok]}</span>
+            <span style={{ display: "grid", gap: 2 }}>
+              <span style={{ fontWeight: 700, fontSize: 14 }}><span style={{ position: "absolute", left: -9999 }}>{m["check_" + c.ok]}: </span>{c.label}</span>
+              <span style={muted}>{c.detail}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+// ── What stays private, what is public, whom you trust (borrowed from L2BEAT's privacy pages) ──
+function PrivacyBox({ m }: { m: Messages }) {
+  const col = (title: string, items: string[]) => (
+    <div style={{ display: "grid", gap: 4, alignContent: "start" }}>
+      <span style={{ fontWeight: 700, fontSize: 14 }}>{title}</span>
+      <ul style={{ margin: 0, paddingInlineStart: 18, display: "grid", gap: 3 }}>{items.map(i => <li key={i} style={{ fontSize: 13 }}>{i}</li>)}</ul>
+    </div>
+  );
+  return (
+    <section aria-label={m.privacyTitle} style={{ border: `1px solid ${rule}`, borderRadius: 13, padding: "clamp(15px, 4vw, 22px)", display: "grid", gap: 10 }}>
+      <h3 style={{ margin: 0, fontSize: 17 }}>{m.privacyTitle}</h3>
+      <div style={columns}>
+        {col(m.privateTitle, [m.private1, m.private2, m.private3])}
+        {col(m.publicTitle, [m.public1, m.public2, m.public3])}
+        {col(m.trustTitle, [m.trust1, m.trust2])}
+      </div>
+    </section>
+  );
+}
+
 function Seal({ state, m }: { state: "sealed" | "kept" | "broken" | "open"; m: Messages }) {
   const color = state === "broken" ? wax : state === "kept" ? "#2f6b3a" : night;
   const label = state === "broken" ? m.sealBroken : state === "kept" ? m.sealKept : state === "open" ? m.sealOpen : m.sealSealed;
@@ -597,6 +642,19 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
     finally { lock.current = false; setBusy(false); }
   }
 
+  const ageYears = (() => { const t = ageTier(asUnits(s?.xIdMax), m); return t === m.age3y ? 3 : t === m.age1y ? 1 : 0; })();
+  const checks: Check[] = [
+    { ok: "pass", label: m.chkAccount, detail: noPost ? m.chkAccountSession : m.chkAccountPost },
+    { ok: ageYears >= 1 ? "pass" : "warn", label: m.chkAge, detail: ageTier(asUnits(s?.xIdMax), m) },
+    rep === null ? { ok: "warn", label: m.chkRecord, detail: m.unknown }
+      : rep.tier === 3 ? { ok: "fail", label: m.chkRecord, detail: m.tierBurned }
+      : { ok: rep.tier >= 1 ? "pass" : "warn", label: m.chkRecord, detail: `${[m.tierNew, m.tierProven, m.tierTrusted][rep.tier] ?? m.unknown} · ${rep.kept.toString()} ${m.chkKept}` },
+    { ok: atRisk !== null && atRisk > 0n ? "pass" : "warn", label: m.chkRisk, detail: atRisk !== null ? bnb(atRisk, m.unknown) : m.chkRiskNone },
+    { ok: vouchedWei !== null && vouchedWei > 0n ? "pass" : "warn", label: m.chkVouch, detail: vouchedWei !== null && vouchedWei > 0n ? bnb(vouchedWei, m.unknown) : m.chkVouchNone },
+    { ok: onTheLine ? "pass" : "warn", label: m.chkLine, detail: onTheLine ? m.ifBrokenNamed : m.ifBrokenSealed },
+    ...(ethosMin !== null && ethosMin > 0 ? [{ ok: "pass" as const, label: m.chkEthos, detail: `${m.atLeast} ${ethosMin}` }] : []),
+  ];
+
   const story = seal === "broken" ? (revealedXId !== null && revealedXId > 0n ? m.storyBroken : m.storyBrokenSealed) : seal === "kept" ? m.storyKept : phase === 1n ? m.storySealed
     : raiseMissed ? m.storyMissed : m.storyRaise;
 
@@ -609,6 +667,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
             <div style={{ border: `1px solid ${rule}`, borderRadius: 13, padding: "clamp(15px, 4vw, 24px)", background: "#efe7d4", display: "grid", gap: 12 }}>
               <Seal state={seal} m={m} />
               <p style={{ margin: 0, fontSize: 15 }}>{story}</p>
+              {timeline !== null && <BondChecks checks={checks} m={m} />}
               <dl style={{ ...columns, margin: 0 }}>
                 <Datum label={m.bondAccountBefore}>{accountBefore(asUnits(s?.xIdMax), locale, m.unknown)}</Datum>
                 <Datum label={m.bondTokens}>{tokens(asUnits(s?.bondTokens), m.notYet)}</Datum>
@@ -629,6 +688,8 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
                 </div>
               )}
             </div>
+
+            <PrivacyBox m={m} />
 
             <section aria-label={m.trackTitle} style={{ border: `1px solid ${rule}`, borderRadius: 13, padding: "clamp(15px, 4vw, 22px)", display: "grid", gap: 10 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
