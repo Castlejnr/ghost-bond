@@ -2,6 +2,10 @@
 
 _Ghost Bond is a Flap launch where holders get paid without being tracked, and the dev backs their honesty with real money without revealing who they are. This page covers the holder side; the dev side is in [sealed-dev-bond.md](sealed-dev-bond.md)._
 
+## Flap's favourite feature, now private
+
+Holder dividends are what Flap tokens use most: in Q3 about $56M of token tax went to dividends, roughly twice what went to marketing wallets. Ghost Dividends keeps Flap's own dividends and adds a private lane next to them.
+
 **One line:** private Vault claims for every holder: a Flap vault that turns a token's trading tax into BNB dividends that every holder can collect to a brand-new wallet, with a zero-knowledge ring proof, so nobody can tell which holder each payout belongs to.
 
 ## Flap bonus items covered
@@ -16,7 +20,7 @@ Tax-dividend tokens leak their holders. Every payout is a public transfer from t
 ## What Ghost Dividends does
 
 1. **Shield.** Any holder, including market buyers, locks tokens into the vault as fixed-size *notes* (for example 1,000,000 tokens each). Each note carries a fresh *ghost public key*; only the holder knows its secret. One backed-up *ghost key* derives the secrets for all of their notes.
-2. **Earn.** The token's tax arrives at the vault as BNB (`receive()`, no external calls). Revenue is pooled per epoch; when the epoch closes (Flap Trigger Service, or anyone once due) the pool is split evenly across every note that was shielded for the whole epoch. Any other BNB sent in — like the Sealed Dev Bond's early-exit penalty — is pooled and paid the same way.
+2. **Earn.** The token's tax is split in two at launch: 30% goes to Flap's own holder dividends, paid in BNB to every holder automatically, and 70% arrives at the vault as BNB (`receive()`, no external calls). Revenue is pooled per epoch; when the epoch closes (Flap Trigger Service, or anyone once due) the pool is split evenly across every note that was shielded for the whole epoch. Any other BNB sent in — like the Sealed Dev Bond's early-exit penalty — is pooled and paid the same way.
 3. **Ghost claim.** To collect a note's share, the holder signs a *linkable ring signature* over a ring of eligible notes (theirs plus up to 15 others), naming any payout wallet. The vault checks the proof on-chain and pays that wallet. The proof shows "one of these notes is mine" without revealing which.
 4. **Exit.** A holder can unshield a note at any time; tokens return to the owner and the note stops earning from that epoch.
 5. **Or claim automatically.** A holder can sign claims for the next 1 to 12 rounds at once. Each round's base point H_e is fixed in advance, so these signatures are valid before the round even starts. The relayer keeps them and sends each one when its round closes, like an auto-send, and the holder never has to come back. It checks every claim against the vault before keeping it, and dry-runs it before sending.
@@ -55,7 +59,21 @@ Automatic claims trade a little privacy for convenience: every round you sign pa
 
 The anonymity set per claim is the ring (all eligible notes up to 16, otherwise 15 random decoys plus your own). This is the honest weak spot: with only a few holders shielded, a claim hides among only a few notes, so the panel shows each ring as strong, fair or weak before you sign. Fixed note sizes mean every claim in an epoch pays the same amount, so amounts don't give holders away.
 
+## The split, and who gets what
+
+| Tax share | Paid by | Who earns it | Private? |
+|---|---|---|---|
+| 30% | Flap's own dividend slot (DIVIDEND, in BNB) | Every holder with at least 0.01% of supply, automatically | No, it lands in the holding wallet |
+| 70% | Ghost Dividends (VAULT slot) | Shielded notes, claimed to any wallet | Yes |
+
+The portal leaves the vault out of Flap's dividends, so a token earns in one lane at a time: in a normal wallet it earns the public 30%, and once shielded it earns its share of the private 70%. Shielding is the holder's choice, and nothing changes for people who just hold.
+
+## Next
+
+- **Payouts in other assets.** Many Flap tokens pay dividends in stock tokens or USDT. Ghost Dividends pays in BNB only for now; paying the private lane in another asset is the next step.
+
 ## Flap building blocks used
+- **Flap holder dividends:** the launch keeps Flap's own DIVIDEND slot (30% of tax, BNB, 0.01% share floor), so every holder is paid the way Flap tokens usually pay.
 
 - **Pool Launch vault (pl-v1):** `GhostDividendsPoolFactory` is created by the Direct Launch Portal through a VAULT fee slot (`vaultData = abi.encode(noteSize, epochLength)`); beacon-upgradeable, Guardian-only upgrades, native BNB quote, no reserve distribution. A bonding-curve version (`newTokenV6WithVault`) shares the same core.
 - **Flap Trigger:** each epoch close schedules the next one; the callback checks the sender and request id and re-checks timing, and stays far under the 2M gas cap.
