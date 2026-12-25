@@ -189,12 +189,14 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         emit ReputationUpdated(repId, msg.sender, tierOf(repId));
     }
 
-    function recordBroken(uint256 repId, uint256, uint256 vouched, uint128 burnTag, uint32 burnLowIndex)
+    /// @dev Only a break that named the account burns it: a sealed break carries no account data, so that a
+    ///      suspected account can't be checked against the list.
+    function recordBroken(uint256 repId, uint256, uint256 vouched, uint128 burnTag, uint32 burnLowIndex, bool burn)
         external
         override
         onlyLauncher
     {
-        IBurnList(burnList).burn(burnTag, burnLowIndex);
+        if (burn) IBurnList(burnList).burn(burnTag, burnLowIndex);
         Reputation storage r = _rep[repId];
         r.broken += 1;
         if (r.active > 0) r.active -= 1;
@@ -209,7 +211,7 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
     /// @notice Worked out only from bond history written by this factory's own Launchers, never from a list
     ///         anyone keeps. New (no kept bond with weight), Proven (kept bonds worth at least 1 BNB-day),
     ///         Trusted (3+ kept bonds and at least 30 BNB-days, at least one of them with the X account itself
-    ///         on the line, never broken), Broken (broke a bond; the account is burned for future bonds).
+    ///         on the line, never broken), Broken (broke a bond).
     function tierOf(uint256 repId) public view returns (uint8) {
         Reputation storage r = _rep[repId];
         if (r.broken > 0) return TIER_BURNED;

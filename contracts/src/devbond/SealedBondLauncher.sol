@@ -46,9 +46,9 @@ string constant BOND_SUMMARY_EN =
 ///                     post; 1 = no post: a Primus zkTLS attestation of X's own API for the signed-in session.
 /// @param xTimestamp   xSource 1 only: time (ms) of that Primus attestation, under 30 days old at creation.
 /// @param revealOnBreak The dev's choice: true puts the X account itself on the line (an early exit must name it
-///                     on-chain) and is needed for the Trusted level. False: an early exit still costs the
-///                     slash, the stake and every vouch, marks the sealed record Broken and burns the account
-///                     for future bonds, but names nobody.
+///                     on-chain and burns it for future bonds) and is needed for the Trusted level. False: an
+///                     early exit still costs the slash, the stake and every vouch and marks the sealed record
+///                     Broken, but leaves no trace of the account.
 /// @param burnedRoot   Root of the burned list (SealedBondBurnList) the proof shows the account is not on.
 ///                     Must be one of the list's last 64 roots.
 /// @param proof        UltraHonk proof from circuits/sealed_bond, made by the dev with cli/bond.mjs.
@@ -98,7 +98,8 @@ interface IBurnListLite {
 interface ISealedBondReputation {
     function recordLaunch(uint256 repId, uint256 stake) external;
     function recordKept(uint256 repId, uint256 stake, uint64 lockDuration, uint256 vouched, bool onTheLine) external;
-    function recordBroken(uint256 repId, uint256 stake, uint256 vouched, uint128 burnTag, uint32 burnLowIndex) external;
+    function recordBroken(uint256 repId, uint256 stake, uint256 vouched, uint128 burnTag, uint32 burnLowIndex, bool burn)
+        external;
     function reputationPacked(uint256 repId) external view returns (uint256);
 }
 
@@ -592,20 +593,26 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         _break(tag, burnLowIndex, xHandle, xId);
     }
 
-    /// @notice Early exit that names nobody: opens the commitment with the account's burn tag and hash only.
-    ///         The slash, the stake and every vouch are lost all the same, the sealed record shows Broken and
-    ///         the account is burned for future bonds. Not open to a dev who chose `revealOnBreak`.
-    function earlyExitSealed(bytes32 secret, uint128 burnTag, bytes32 accountHash, uint32 burnLowIndex) external {
+    /// @notice Early exit that names nobody and leaves no trace of the account: it takes no account data at
+    ///         all, so there is nothing on-chain to check a suspected account against. The slash, the stake and
+    ///         every vouch are lost all the same and the sealed record shows Broken. The account is not burned,
+    ///         so it could bond again, but only from a fresh record at New. Not open to a dev who chose
+    ///         `revealOnBreak`.
+    function earlyExitSealed() external {
         if (revealOnBreak) revert RevealPromised();
-        _openExit(secret, burnTag, accountHash);
-        _break(burnTag, burnLowIndex, "", 0);
+        _enterExit();
+        _break(0, 0, "", 0);
     }
 
     function _openExit(bytes32 secret, uint128 tag, bytes32 accountHash) internal {
+        _enterExit();
+        if (_commit(secret, creator, tag, accountHash) != commitment) revert WrongSecret();
+    }
+
+    function _enterExit() internal {
         if (msg.sender != creator) revert NotCreator();
         if (phase != Phase.LAUNCHED) revert WrongPhase(phase);
         if (block.timestamp >= unlockAt) revert TooLate();
-        if (_commit(secret, creator, tag, accountHash) != commitment) revert WrongSecret();
         phase = Phase.BROKEN;
     }
 
@@ -615,7 +622,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         backerPool += slashed;
         uint256 st = stake;
         uint256 vouchLost = vouched;
-        ISealedBondReputation(factory).recordBroken(repId, st, vouchLost, tag, burnLowIndex);
+        ISealedBondReputation(factory).recordBroken(repId, st, vouchLost, tag, burnLowIndex, tag != 0);
         stake = 0;
         // Vouches stay counted in `vouched` for the record; nothing is withdrawable after a break.
         st += vouchLost;

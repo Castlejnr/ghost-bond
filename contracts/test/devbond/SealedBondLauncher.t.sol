@@ -749,18 +749,22 @@ contract SealedBondLauncherTest is Test {
         bytes32 ah = keccak256(abi.encodePacked(att.xId, keccak256(bytes(att.xHandle))));
         assertEq(ah, j_accountHash, "account hash matches the CLI");
         assertEq(_tag(att.xId), j_burnTag, "burn tag matches the CLI");
-        vm.startPrank(creator);
-        vm.expectRevert(SealedBondLauncher.WrongSecret.selector);
-        l.earlyExitSealed(secret, _tag(att.xId) ^ 1, ah, 0); // another account's tag
-        l.earlyExitSealed(secret, _tag(att.xId), ah, 0);
-        vm.stopPrank();
+        vm.prank(alice);
+        vm.expectRevert(SealedBondLauncher.NotCreator.selector);
+        l.earlyExitSealed();
+        vm.prank(creator);
+        l.earlyExitSealed(); // carries no account data at all
+        vm.prank(creator);
+        vm.expectRevert(abi.encodeWithSelector(SealedBondLauncher.WrongPhase.selector, SealedBondLauncher.Phase.BROKEN));
+        l.earlyExitSealed();
         assertTrue(l.isBroken());
         assertEq(l.revealedXId(), 0, "nothing named");
         assertEq(bytes(l.revealedHandle()).length, 0);
         assertEq(MockVault(payable(vault)).received(), 1 ether, "stake to holders all the same");
         assertEq(factory.tierOf(repId), factory.TIER_BURNED(), "sealed record shows Broken");
         (, bool listed) = burnList.findLow(_tag(att.xId));
-        assertTrue(listed, "account burned for future bonds");
+        assertFalse(listed, "nothing to check a suspected account against");
+        assertEq(burnList.count(), 1, "burned list untouched");
     }
 
     function test_revealOnBreak_mustNameTheAccount() public {
@@ -769,10 +773,9 @@ contract SealedBondLauncherTest is Test {
         revealNext = false;
         assertTrue(l.revealOnBreak());
         assertEq((l.timeline() >> 176) & 1, 1);
-        bytes32 ah = keccak256(abi.encodePacked(att.xId, keccak256(bytes(att.xHandle))));
         vm.startPrank(creator);
         vm.expectRevert(SealedBondLauncher.RevealPromised.selector);
-        l.earlyExitSealed(secret, _tag(att.xId), ah, 0);
+        l.earlyExitSealed();
         _exit(l, att.xHandle, secret);
         vm.stopPrank();
         assertEq(l.revealedXId(), att.xId);

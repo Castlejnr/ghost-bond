@@ -27,7 +27,7 @@ import { execFileSync } from "node:child_process";
 import { createPublicClient, http, parseAbi, getAddress, toHex } from "viem";
 import { bscTestnet } from "viem/chains";
 import {
-  newSecret, bondCode, proverInputs, burnTagOf, accountHashOf, xSessionInputs, domainSeparator, attestationDigest, dateToXIdBound, xIdToDate,
+  newSecret, bondCode, proverInputs, burnTagOf, xSessionInputs, domainSeparator, attestationDigest, dateToXIdBound, xIdToDate,
   XGENERAL_TYPEHASH,
 } from "./lib.mjs";
 import { recoverAddress } from "viem";
@@ -141,13 +141,13 @@ if (cmd === "identity" || cmd === "secret") {
 } else if (cmd === "exit-args") {
   const a = read("bond-secret.json");
   const { secret } = a;
-  console.log("WARNING: either exit burns this X account for future bonds and marks your track record Broken. earlyExit also publishes the account on-chain for good.\n");
+  console.log("WARNING: either exit costs the penalty, your stake and every vouch, and marks your track record Broken.\n");
   const bl = await client().readContract({ address: flag("--factory", FACTORY), abi: burnAbi, functionName: "burnList" });
   const burnTag = burnTagOf(a.xId);
   const [burnLowIndex] = await client().readContract({ address: bl, abi: burnAbi, functionName: "findLow", args: [burnTag] });
-  console.log("earlyExitSealed (the account stays unnamed; only for a launch that did not opt in to reveal on break):");
-  console.log(JSON.stringify({ secret, burnTag: burnTag.toString(), accountHash: accountHashOf(a.xId, a.xHandle), burnLowIndex }, null, 2));
-  console.log("\nearlyExit (REVEALS the X account on-chain):");
+  console.log("earlyExitSealed() takes no arguments: it names nobody and leaves no trace of the account (only for a");
+  console.log("launch that did not put the account on the line).\n");
+  console.log("earlyExit (REVEALS the X account on-chain and burns it for future bonds):");
   console.log(JSON.stringify({ xHandle: a.xHandle, xId: a.xId, secret, burnLowIndex }, null, 2));
 } else {
   console.log(readFileSync(new URL(import.meta.url)).toString().split("\n").slice(1, 12).join("\n"));
