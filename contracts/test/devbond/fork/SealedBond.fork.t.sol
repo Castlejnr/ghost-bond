@@ -242,6 +242,47 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
         }
     }
 
+    /// @notice For BNB Chain Support: the live Portal's creation floor for this launch, the exact revert below it,
+    ///         and what a lower factory multiplier (Flap's own setting) would bring it down to. Spends nothing.
+    function test_fork_probeCreationFloor() public {
+        address liveFactory = 0xbcA6AA777D0F1D124E8Dd74765480f6e0A0B7501;
+        (bool en, uint16 mult) = portal.launcherFactoryMultiplier(liveFactory);
+        emit log_named_address("portal", portalAddr);
+        emit log_named_uint("live: creation paused flag", portal.featureFlags() & 1);
+        emit log_named_uint("live: our launcher factory enabled", en ? 1 : 0);
+        emit log_named_uint("live: our launcher factory multiplier bps", mult);
+        emit log_named_decimal_uint("live: SALT_LOCK_FEE (BNB)", portal.SALT_LOCK_FEE(), 18);
+        _setUpBond(false);
+        emit log_string("launch: totalSupply 1,000,000 tokens, poolToken 500,000 (50% of supply), quote = native tBNB, poolQuote = the raise");
+        uint16[3] memory mults = [uint16(10_000), 5_000, 2_000];
+        for (uint256 k; k < mults.length; k++) {
+            vm.prank(admin);
+            portal.setLauncherFactoryMultiplier(address(factory), mults[k], true);
+            uint256 lo = 0.01 ether;
+            uint256 hi = 4 ether;
+            bytes memory lastRevert;
+            while (hi - lo > 0.01 ether) {
+                uint256 mid = (lo + hi) / 2;
+                (bool ok, bytes memory ret) = _tryLaunch(mid, k);
+                if (ok) hi = mid;
+                else (lo, lastRevert) = (mid, ret);
+            }
+            emit log_named_uint("multiplier bps", mults[k]);
+            emit log_named_decimal_uint("  smallest raise that launches (BNB, 0.01 step)", hi, 18);
+            emit log_named_decimal_uint("  largest raise refused (BNB)", lo, 18);
+            emit log_named_bytes("  revert data at the refused raise", lastRevert);
+        }
+    }
+
+    function _tryLaunch(uint256 target, uint256 k) internal returns (bool ok, bytes memory ret) {
+        uint256 snap = vm.snapshot();
+        SealedBondLauncher l = _create(_config(keccak256(abi.encode("floor", k, target)), target), 0);
+        vm.deal(alice, target + 1 ether);
+        vm.prank(alice);
+        (ok, ret) = address(l).call{value: target}(abi.encodeWithSignature("contribute()"));
+        vm.revertTo(snap);
+    }
+
     function _split(bytes memory sg) internal pure returns (bytes32 r, bytes32 s_, uint8 v) {
         assembly {
             r := mload(add(sg, 32))
