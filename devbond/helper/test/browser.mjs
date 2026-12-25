@@ -7,7 +7,8 @@ import { chromium } from "playwright";
 import { tomlToInputs } from "../../cli/lib.mjs";
 
 const inputs = tomlToInputs(readFileSync(process.argv[2], "utf8"));
-const server = spawn("npx", ["vite", "preview", "--outDir", "dist-test", "--port", "4173", "--strictPort"], { stdio: "inherit" });
+// detached with no shared stdout, so the preview server (a grandchild of npx) can't hold a CI pipe open
+const server = spawn("npx", ["vite", "preview", "--outDir", "dist-test", "--port", "4173", "--strictPort"], { stdio: "ignore", detached: true });
 await new Promise((r) => setTimeout(r, 4000));
 const browser = await chromium.launch();
 try {
@@ -24,6 +25,6 @@ try {
   writeFileSync(process.argv[3] + "/public_inputs", Buffer.concat(r.publicInputs.map((h) => Buffer.from(h.slice(2).padStart(64, "0"), "hex"))));
 } finally {
   await browser.close();
-  server.kill();
+  try { process.kill(-server.pid, "SIGTERM"); } catch {}
 }
 process.exit(0);
