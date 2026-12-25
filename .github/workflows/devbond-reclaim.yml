@@ -31,12 +31,13 @@ jobs:
     steps:
       - name: Provider configs
         if: inputs.mode == 'providers'
+        working-directory: .
         env:
           IDS: ${{ inputs.handle }}
         run: |
           for id in ${IDS//,/ }; do
             echo "== $id"
-            curl -s -m 30 "https://api.reclaimprotocol.org/api/providers/$id/configs?versionNumber=&allowedTags=" | jq -c '.' | head -c 6000
+            curl -s -m 30 "https://api.reclaimprotocol.org/api/providers/$id/configs?versionNumber=&allowedTags=" | head -c 8000
             echo
           done
       - uses: actions/checkout@v4
