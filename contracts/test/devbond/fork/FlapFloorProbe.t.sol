@@ -133,15 +133,15 @@ contract FlapFloorProbe is Test {
     function _probe(uint256 poolToken) internal {
         emit log_named_uint("pool share of supply (bps)", poolToken * 10_000 / SUPPLY);
         uint256 lo = 0;
-        uint256 hi = 5 ether;
+        uint256 hi = 3 ether;
         bytes memory refused;
-        while (hi - lo > 0.005 ether) {
+        while (hi - lo > 0.01 ether) {
             uint256 mid = (lo + hi) / 2;
             (bool ok, bytes memory ret) = _try(poolToken, mid);
             if (ok) hi = mid;
             else (lo, refused) = (mid, ret);
         }
-        emit log_named_decimal_uint("  smallest poolQuote accepted (tBNB, +/-0.005)", hi, 18);
+        emit log_named_decimal_uint("  smallest poolQuote accepted (tBNB, within 0.01)", hi, 18);
         emit log_named_decimal_uint("  poolQuote refused (tBNB)", lo, 18);
         emit log_named_bytes("  revert data when refused", refused);
     }
@@ -162,13 +162,23 @@ contract FlapFloorProbe is Test {
         bytes32 codeHash = keccak256(
             abi.encodePacked(hex"3d602d80600a3d3981f3363d3d373d3d3d363d73", TOKEN_IMPL, hex"5af43d82803e903d91602b57fd5bf3")
         );
-        for (uint256 i = ++nonce << 128;; ++i) {
-            salt = bytes32(i);
-            address t = address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), PORTAL, salt, codeHash)))));
-            if (uint16(uint160(t)) == 0x7777) {
-                nonce = i;
-                return salt;
+        uint256 i = ++nonce << 128;
+        address portal = PORTAL;
+        uint256 found;
+        assembly {
+            let ptr := mload(0x40) // scratch: 0xff ++ portal ++ salt ++ codeHash (85 bytes), reused every try
+            mstore8(ptr, 0xff)
+            mstore(add(ptr, 0x01), shl(96, portal))
+            mstore(add(ptr, 0x35), codeHash)
+            for {} 1 { i := add(i, 1) } {
+                mstore(add(ptr, 0x15), i)
+                if eq(and(keccak256(ptr, 0x55), 0xffff), 0x7777) {
+                    found := i
+                    break
+                }
             }
         }
+        nonce = found;
+        salt = bytes32(found);
     }
 }
