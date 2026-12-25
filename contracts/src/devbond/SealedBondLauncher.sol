@@ -45,6 +45,9 @@ string constant BOND_SUMMARY_EN =
 /// @param xSource      How the X account was proved: 0 = Flap X Verifier attestation of the dev's 8-word code
 ///                     post; 1 = no post: a Primus zkTLS attestation of X's own API for the signed-in session.
 /// @param xTimestamp   xSource 1 only: time (ms) of that Primus attestation, under 30 days old at creation.
+/// @param minFollowers xSource 1 only: a follower floor the account clears, proved from X's own data (the count
+///                     stays private). 0 for none.
+/// @param minPosts     xSource 1 only: a post-count floor, the same way.
 /// @param revealOnBreak The dev's choice: true puts the X account itself on the line (an early exit must name it
 ///                     on-chain and burns it for future bonds) and is needed for the Trusted level. False: an
 ///                     early exit still costs the slash, the stake and every vouch and marks the sealed record
@@ -73,6 +76,8 @@ struct BondConfig {
     uint16 voucherRewardBps;
     uint8 xSource;
     uint64 xTimestamp;
+    uint32 minFollowers;
+    uint32 minPosts;
     bool revealOnBreak;
     uint256 burnedRoot;
     bytes proof;
@@ -101,6 +106,10 @@ interface ISealedBondReputation {
     function recordBroken(uint256 repId, uint256 stake, uint256 vouched, uint128 burnTag, uint32 burnLowIndex, bool burn)
         external;
     function reputationPacked(uint256 repId) external view returns (uint256);
+}
+
+interface ISealedBondTier {
+    function tierOf(uint256 repId) external view returns (uint8);
 }
 
 /// @title SealedBondLauncher
@@ -180,6 +189,13 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     uint8 public xSource;
     /// @notice True if the dev chose to have an early exit name the X account on-chain.
     bool public revealOnBreak;
+    /// @notice Follower and post floors the sealed account was proved to clear (no-post proof only).
+    uint32 public minFollowers;
+    uint32 public minPosts;
+    /// @notice When the account was last checked: the oldest Primus attestation used, else the creation time.
+    uint64 public checkedAt;
+    /// @notice The dev's BNB stake when the bond was posted (stake itself goes to 0 once paid out).
+    uint256 public bondedStake;
     /// @notice Dev tokens set aside for vouchers when the bond was kept.
     uint256 public voucherRewardPool;
     uint256 public stake;
@@ -278,6 +294,14 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         _checkBond(c, c.proof);
         xSource = c.xSource;
         revealOnBreak = c.revealOnBreak;
+        minFollowers = c.minFollowers;
+        minPosts = c.minPosts;
+        {
+            uint64 t = uint64(block.timestamp);
+            if (c.xSource == 1 && c.xTimestamp / 1000 < t) t = c.xTimestamp / 1000;
+            if (c.ethosMinScore > 0 && c.ethosTimestamp / 1000 < t) t = c.ethosTimestamp / 1000;
+            checkedAt = t;
+        }
         ethosMinScore = c.ethosMinScore;
         if (c.voucherRewardBps > 3000) revert InvalidConfig();
         voucherRewardBps = c.voucherRewardBps;
@@ -290,6 +314,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         if (msg.value < saltFee + trigFee) revert InvalidConfig();
         triggerFeeReserved = trigFee;
         stake = msg.value - saltFee - trigFee;
+        bondedStake = stake;
         IPortal(hub_).lockSalt{value: saltFee}(c.salt, uint8(IPortalTypes.LaunchKind.DIRECT_V2_POOL_TAX));
 
         phase = Phase.BONDED;
@@ -326,11 +351,13 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         uint16 ethosMin = c.ethosMinScore;
         uint64 ethosTs = c.ethosTimestamp;
         if (xIdMax_ > maxXIdForMinAge()) revert AccountTooNew();
-        if (c.xSource > 1 || (c.xSource == 0 && c.xTimestamp != 0)) revert InvalidConfig();
+        if (c.xSource > 1 || (c.xSource == 0 && (c.xTimestamp != 0 || c.minFollowers != 0 || c.minPosts != 0))) {
+            revert InvalidConfig();
+        }
         ISealedBondFactoryConfig cfg = _cfg();
         address oracle = IXGeneralVerifier(cfg.xVerifier()).oracleKey();
         if (oracle == address(0)) revert OracleMismatch();
-        bytes32[] memory pi = new bytes32[](16);
+        bytes32[] memory pi = new bytes32[](18);
         bytes32 d = cfg.attestDomain();
         bytes32 t = cfg.attestTypeHash();
         pi[0] = bytes32(c.commitment);
@@ -360,6 +387,8 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
             _fresh(c.xTimestamp);
             pi[14] = bytes32(uint256(1));
             pi[15] = bytes32(uint256(c.xTimestamp));
+            pi[16] = bytes32(uint256(c.minFollowers));
+            pi[17] = bytes32(uint256(c.minPosts));
         }
         if (!IBondProofVerifier(cfg.bondVerifier()).verify(proof, pi)) revert BadBondProof();
     }
@@ -648,11 +677,44 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     }
 
     /// @notice phase (bits 0-7) | saleDeadline (8-71) | unlockAt (72-135) | ethosMinScore (136-151)
-    ///         | voucherRewardBps (152-167) | xSource (168-175) | revealOnBreak (176), one read for the UI.
-    function timeline() external view returns (uint256) {
-        return uint256(phase) | (uint256(uint64(saleDeadline)) << 8) | (uint256(unlockAt) << 72)
+    ///         | voucherRewardBps (152-167) | xSource (168-175) | revealOnBreak (176) | bondTier (177-178)
+    ///         | minFollowers (179-210, capped) | minPosts (211-226, capped at 65535) | checkedAt in days since
+    ///         2024-01-01 (227-255), one read for the UI.
+    function timeline() external view returns (uint256 t) {
+        t = uint256(phase) | (uint256(uint64(saleDeadline)) << 8) | (uint256(unlockAt) << 72)
             | (uint256(ethosMinScore) << 136) | (uint256(voucherRewardBps) << 152) | (uint256(xSource) << 168)
-            | (revealOnBreak ? uint256(1) << 176 : 0);
+            | (revealOnBreak ? uint256(1) << 176 : 0) | (uint256(bondTier()) << 177) | (uint256(minFollowers) << 179);
+        uint256 mp = minPosts > type(uint16).max ? type(uint16).max : minPosts;
+        uint256 day = checkedAt > 1_704_067_200 ? (checkedAt - 1_704_067_200) / 1 days : 0;
+        t |= (mp << 211) | (day << 227);
+    }
+
+    // ── Bond tier: a badge earned only when every rule on its list passes (like Pinksale's SAFU), worked out
+    //    from this bond's own settings, proofs and the sealed record, never from a list anyone keeps.
+    uint256 internal constant ONE_YEAR = 365 days;
+
+    /// @notice 0 none, 3 Bonded, 2 Backed, 1 Proven team (1 is the highest, as in team-ranking tiers).
+    ///         Tier 3: a BNB stake and a lock of at least 30 days.
+    ///         Tier 2: tier 3, plus an account at least a year old, a record never broken, a stake of at least
+    ///                 0.5 BNB, and either the follower and post floors (100 each) or an Ethos floor of 1200.
+    ///                 Followers never decide on their own: every other rule must pass too.
+    ///         Tier 1: tier 2, plus the X account on the line, a Proven or Trusted record, a stake of at least
+    ///                 1 BNB and a lock of at least 90 days.
+    function bondTier() public view returns (uint8) {
+        if (bondedStake == 0 || lockDuration < 30 days) return 0;
+        uint8 rec = ISealedBondTier(factory).tierOf(repId);
+        bool aged = xIdMax <= _maxXIdForAge(ONE_YEAR);
+        bool account = (minFollowers >= 100 && minPosts >= 100) || ethosMinScore >= 1200;
+        if (!aged || rec == 3 || bondedStake < 0.5 ether || !account) return 3;
+        if (!revealOnBreak || (rec != 1 && rec != 2) || bondedStake < 1 ether || lockDuration < 90 days) return 2;
+        return 1;
+    }
+
+    function _maxXIdForAge(uint256 age) internal view returns (uint256) {
+        if (block.timestamp <= age) return 0;
+        uint256 cutoffMs = (block.timestamp - age) * 1000;
+        if (cutoffMs <= X_EPOCH_MS) return 0;
+        return (cutoffMs - X_EPOCH_MS) << 22;
     }
 
     /// @notice The sealed account's track record, packed (see SealedBondLauncherFactory.reputationPacked).

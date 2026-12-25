@@ -63,7 +63,7 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
         zk = new MockBondVerifier();
         bytes32 d = MockXVerifier(XVERIFIER).domainSeparator();
         burnList = new SealedBondBurnList(address(new Poseidon2Hasher()));
-        bytes32[] memory pi = new bytes32[](16);
+        bytes32[] memory pi = new bytes32[](18);
         pi[0] = bytes32(commitment);
         pi[1] = bytes32(uint256(uint160(dev)));
         pi[2] = bytes32(uint256(d) >> 128);

@@ -139,9 +139,12 @@ export async function xSessionInputs(file) {
   if (reqBytes.length > S.REQ_MAX) throw new Error("request headers too long for the circuit");
   const idStr = String(file.private_data.find((d) => d.id === "id_str")?.content ?? "");
   const xHandle = String(file.private_data.find((d) => d.id === "screen_name")?.content ?? "").toLowerCase();
+  const followers = String(file.private_data.find((d) => d.id === "followers_count")?.content ?? "");
+  const posts = String(file.private_data.find((d) => d.id === "statuses_count")?.content ?? "");
+  if (!/^(0|[1-9][0-9]{0,9})$/.test(followers) || !/^(0|[1-9][0-9]{0,9})$/.test(posts)) throw new Error("bad followers_count / statuses_count");
   if (!/^[1-9][0-9]{0,38}$/.test(idStr) || !/^[a-z0-9_]{1,15}$/.test(xHandle)) throw new Error("bad id_str / screen_name");
   const sh = (x) => createHash("sha256").update(x).digest("hex");
-  if (att.data !== JSON.stringify({ id_str: sh(idStr), screen_name: sh(xHandle) })) throw new Error(`attested data ${att.data} is not the hashed id and handle`);
+  if (att.data !== JSON.stringify({ id_str: sh(idStr), screen_name: sh(xHandle), followers_count: sh(followers), statuses_count: sh(posts) })) throw new Error(`attested data ${att.data} is not the hashed id, handle and counts`);
   const cond = utf8(att.attConditions), add = utf8(att.additionParams ?? "");
   if (cond.length > S.COND_MAX || add.length > S.ADD_MAX) throw new Error("attConditions/additionParams too long for the circuit");
   const digest = keccak256(bytesToHex(primusPacked(att)));
@@ -152,7 +155,7 @@ export async function xSessionInputs(file) {
   if (sBig > SECP_N / 2n) sBig = SECP_N - sBig;
   const pad = (u8, n) => { const o = new Array(n).fill(0); u8.forEach((b, i) => (o[i] = b)); return o; };
   return {
-    xId: BigInt(idStr), xHandle,
+    xId: BigInt(idStr), xHandle, followers: Number(followers), posts: Number(posts),
     attestor: BigInt(keccak256(bytesToHex(pk))) & ((1n << 160n) - 1n),
     timestamp: BigInt(att.timestamp),
     fields: {
@@ -162,12 +165,15 @@ export async function xSessionInputs(file) {
       s_addition: pad(add, S.ADD_MAX), s_addition_len: add.length,
       s_signature: [...sig.slice(0, 32), ...hexToBytes(toHex(sBig, { size: 32 }))],
       s_pub_x: [...pk.slice(0, 32)], s_pub_y: [...pk.slice(32, 64)],
+      s_followers: pad(utf8(followers), 10), s_followers_len: followers.length,
+      s_posts: pad(utf8(posts), 10), s_posts_len: posts.length,
     },
   };
 }
 const XSESSION_EMPTY = {
   s_recipient: new Array(20).fill(0), s_req: new Array(1600).fill(0), s_req_len: 0, s_cond: new Array(200).fill(0), s_cond_len: 0,
   s_addition: new Array(512).fill(0), s_addition_len: 0, s_signature: new Array(64).fill(0), s_pub_x: new Array(32).fill(0), s_pub_y: new Array(32).fill(0),
+  s_followers: [48, 0, 0, 0, 0, 0, 0, 0, 0, 0], s_followers_len: 1, s_posts: [48, 0, 0, 0, 0, 0, 0, 0, 0, 0], s_posts_len: 1,
 };
 
 const ETHOS_EMPTY = {
@@ -231,8 +237,10 @@ export function splitHalves(hex32) {
 const SECP_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 
 /** Prover.toml for the circuit. */
-export async function proverInputs({ secret, idSecret, attestation, signature, creator, domainSep, typeHash = XGENERAL_TYPEHASH, xIdMax, ethos = null, minScore = 0, burned = BURN_EMPTY_WITNESS, xSession = null, oracle = null }) {
+export async function proverInputs({ secret, idSecret, attestation, signature, creator, domainSep, typeHash = XGENERAL_TYPEHASH, xIdMax, ethos = null, minScore = 0, burned = BURN_EMPTY_WITNESS, xSession = null, oracle = null, minFollowers = 0, minPosts = 0 }) {
   const xs = xSession ? await xSessionInputs(xSession) : null;
+  if (!xs && (minFollowers || minPosts)) throw new Error("follower and post floors need the no-post proof (--x-session)");
+  if (xs && (xs.followers < minFollowers || xs.posts < minPosts)) throw new Error(`the account has ${xs.followers} followers and ${xs.posts} posts, below the floors asked for`);
   const a = xs ? { tweetId: 0n, xHandle: xs.xHandle, xId: xs.xId, substring: "" } : attestation;
   if (!xs && a.substring !== bondCode(idSecret)) throw new Error("attested code is not this bond identity's 8 words");
   if (a.xHandle !== a.xHandle.toLowerCase()) throw new Error("handle must be lowercase");
@@ -293,6 +301,8 @@ export async function proverInputs({ secret, idSecret, attestation, signature, c
     `burned_root = "${BigInt(burned.root)}"`,
     `x_source = "${xs ? 1 : 0}"`,
     `x_timestamp = "${xs ? xs.timestamp : 0n}"`,
+    `min_followers = "${minFollowers}"`,
+    `min_posts = "${minPosts}"`,
   ].join("\n") + "\n";
   const ethosOut = e ? { minScore: Number(minScore), attestor: getAddress(toHex(e.attestor, { size: 20 })), timestamp: e.timestamp.toString() } : null;
   const xOut = xs ? { attestor: getAddress(toHex(xs.attestor, { size: 20 })), timestamp: xs.timestamp.toString(), xId: xs.xId, xHandle: xs.xHandle } : null;

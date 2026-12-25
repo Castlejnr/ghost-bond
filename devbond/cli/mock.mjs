@@ -48,15 +48,17 @@ const xsAtt = {
   responseResolves: [{ oneUrlResponseResolve: [
     { keyName: "id_str", parseType: "json", parsePath: "$.id_str" },
     { keyName: "screen_name", parseType: "json", parsePath: "$.screen_name" },
+    { keyName: "followers_count", parseType: "json", parsePath: "$.followers_count" },
+    { keyName: "statuses_count", parseType: "json", parsePath: "$.statuses_count" },
   ] }],
-  data: JSON.stringify({ id_str: sha(attestation.xId.toString()), screen_name: sha(attestation.xHandle) }),
-  attConditions: JSON.stringify([[{ op: "SHA256_EX", field: "id_str" }, { op: "SHA256_EX", field: "screen_name" }]]),
+  data: JSON.stringify({ id_str: sha(attestation.xId.toString()), screen_name: sha(attestation.xHandle), followers_count: sha("1250"), statuses_count: sha("3400") }),
+  attConditions: JSON.stringify([[{ op: "SHA256_EX", field: "id_str" }, { op: "SHA256_EX", field: "screen_name" }, { op: "SHA256_EX", field: "followers_count" }, { op: "SHA256_EX", field: "statuses_count" }]]),
   timestamp: 1797910000000,
   additionParams: JSON.stringify({ algorithmType: "proxytls" }),
 };
 const xsSig = await sign({ hash: keccak256(bytesToHex(primusPacked(xsAtt))), privateKey: attestorKey, to: "hex" });
-const xSession = { public_data: [{ attestation: xsAtt, signature: xsSig }], private_data: [{ id: "id_str", content: attestation.xId.toString() }, { id: "screen_name", content: attestation.xHandle }] };
-const rx = await proverInputs({ ...base, attestation: null, signature: null, xSession, oracle: oracle.address });
+const xSession = { public_data: [{ attestation: xsAtt, signature: xsSig }], private_data: [{ id: "id_str", content: attestation.xId.toString() }, { id: "screen_name", content: attestation.xHandle }, { id: "followers_count", content: "1250" }, { id: "statuses_count", content: "3400" }] };
+const rx = await proverInputs({ ...base, attestation: null, signature: null, xSession, oracle: oracle.address, minFollowers: 1000, minPosts: 500 });
 writeFileSync(out.replace(/Prover\.toml$/, "Prover_xsession.toml"), rx.toml);
 if (rx.commitment !== r.commitment) throw new Error("no-post path should seal the same account");
 
@@ -69,7 +71,7 @@ const vec = {
   signature, domainSep: domainSeparator(domain), xIdMax: xIdMax.toString(), commitment: hex32(r.commitment),
   idSecret, repId: hex32(r.repId), burnedRoot: r.burnedRoot,
   ethosAttestor: attestor.address, ethosMinScore: minScore, ethosTimestamp: String(ethosAtt.timestamp),
-  xSessionTimestamp: String(xsAtt.timestamp),
+  xSessionTimestamp: String(xsAtt.timestamp), minFollowers: 1000, minPosts: 500,
   burnTag: burnTagOf(attestation.xId).toString(), accountHash: accountHashOf(attestation.xId, attestation.xHandle),
 };
 if (r.ethos.attestor !== attestor.address) throw new Error("attestor mismatch");

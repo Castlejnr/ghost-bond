@@ -180,7 +180,20 @@
     "public2": "The sealed record: kept, broken, BNB-days",
     "public3": "The X account, only if the dev put it on the line and broke the bond",
     "trust1": "Flap's X Verifier or the Primus attestor checked the account once",
-    "trust2": "Only Flap's Guardian can upgrade these contracts"
+    "trust2": "Only Flap's Guardian can upgrade these contracts",
+    "bondTier1": "Tier 1 bond",
+    "bondTier2": "Tier 2 bond",
+    "bondTier3": "Tier 3 bond",
+    "bondTierNone": "No tier: nothing staked",
+    "checkedAgo": "Account checked {n} days ago",
+    "checkedAtLaunch": "Account checked when the bond was posted",
+    "tierRules": "Tier 3: BNB staked and a lock of 30+ days. Tier 2: also an account 1+ year old, a record never broken, 0.5+ BNB, and 100+ followers and posts or an Ethos score of 1200+. Tier 1: also the account on the line, a Proven record, 1+ BNB and a 90+ day lock. Every rule must pass, and the contract works it out.",
+    "chkActive": "Active account",
+    "followersWord": "followers",
+    "postsWord": "posts",
+    "devControls": "Dev controls",
+    "devControlsText": "no bonded tokens until {date} (they sit in this Launcher), no minting (Flap's standard token), and no liquidity (Flap's Pool Launch adds it). No one can change these rules; only Flap's Guardian can upgrade the contracts.",
+    "unlockAfterLaunch": "the unlock date set at launch"
   },
   "zh": {
     "network": "BSC 测试网",
@@ -363,7 +376,20 @@
     "public2": "密封履历：守约、违约、BNB-天",
     "public3": "X 账号，仅当开发者押上账号并违约时",
     "trust1": "Flap 的 X Verifier 或 Primus 证明者曾检查过账号一次",
-    "trust2": "只有 Flap 的 Guardian 能升级这些合约"
+    "trust2": "只有 Flap 的 Guardian 能升级这些合约",
+    "bondTier1": "一级担保",
+    "bondTier2": "二级担保",
+    "bondTier3": "三级担保",
+    "bondTierNone": "无等级：未押 BNB",
+    "checkedAgo": "账号于 {n} 天前检查",
+    "checkedAtLaunch": "账号在担保发布时检查",
+    "tierRules": "三级：押上 BNB 且锁定 30 天以上。二级：另需账号满 1 年、从未违约、0.5 BNB 以上，以及 100 以上粉丝和帖子或 Ethos 分数 1200 以上。一级：另需押上账号、已证明的履历、1 BNB 以上和 90 天以上锁定。每条规则都必须通过，由合约计算。",
+    "chkActive": "活跃账号",
+    "followersWord": "粉丝",
+    "postsWord": "帖子",
+    "devControls": "开发者能控制",
+    "devControlsText": "在 {date} 前没有担保代币（存放在此 Launcher 中）、不能增发（Flap 标准代币）、不控制流动性（由 Flap 的 Pool Launch 添加）。没人能改这些规则；只有 Flap 的 Guardian 能升级合约。",
+    "unlockAfterLaunch": "发射时设定的解锁日"
   },
   "ko": {
     "network": "BSC 테스트넷",
@@ -546,6 +572,19 @@
     "public2": "봉인된 이력: 지킴, 위반, BNB-일",
     "public3": "X 계정 (개발자가 계정을 걸고 어겼을 때만)",
     "trust1": "Flap X Verifier 또는 Primus 증명자가 계정을 한 번 확인함",
-    "trust2": "Flap의 Guardian만 이 계약을 업그레이드할 수 있음"
+    "trust2": "Flap의 Guardian만 이 계약을 업그레이드할 수 있음",
+    "bondTier1": "1등급 담보",
+    "bondTier2": "2등급 담보",
+    "bondTier3": "3등급 담보",
+    "bondTierNone": "등급 없음: 건 BNB 없음",
+    "checkedAgo": "{n}일 전에 계정 확인",
+    "checkedAtLaunch": "담보 게시 때 계정 확인",
+    "tierRules": "3등급: BNB를 걸고 30일 이상 잠금. 2등급: 추가로 1년 이상 된 계정, 위반 없는 이력, 0.5 BNB 이상, 팔로워와 게시물 100 이상 또는 Ethos 점수 1200 이상. 1등급: 추가로 계정을 걸고, 검증된 이력, 1 BNB 이상, 90일 이상 잠금. 모든 규칙을 통과해야 하며 계약이 계산합니다.",
+    "chkActive": "활동 중인 계정",
+    "followersWord": "팔로워",
+    "postsWord": "게시물",
+    "devControls": "개발자가 통제하는 것",
+    "devControlsText": "{date}까지 담보 토큰 없음(이 Launcher에 보관), 발행 불가(Flap 표준 토큰), 유동성 없음(Flap Pool Launch가 추가). 아무도 이 규칙을 바꿀 수 없고 Flap의 Guardian만 계약을 업그레이드할 수 있습니다.",
+    "unlockAfterLaunch": "런치 때 정해지는 잠금 해제일"
   }
 }

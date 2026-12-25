@@ -12,7 +12,8 @@
 //                                                --x-session x-session.json proves the X account with no post at
 //                                                all: a Primus attestation of X's own API for your signed-in
 //                                                session (from devbond/primus/xsession.mjs). No attestation.json
-//                                                is needed then.
+//                                                is needed then. With it, --min-followers N and --min-posts N
+//                                                prove the account clears those floors (the counts stay private).
 //   node bond.mjs exit-args                      the arguments for an early exit (earlyExit REVEALS the X account)
 //
 // Files (all in the working folder, keep bond-identity.json and bond-secret.json private):
@@ -129,13 +130,13 @@ if (cmd === "identity" || cmd === "secret") {
   const [listed, lowIndex, low, path, root] = await client().readContract({ address: bl, abi: burnAbi, functionName: "witness", args: [burnTagOf(att.xId)] });
   if (listed) throw new Error("this X account broke a bond before: it is on the burned list and can't bond again");
   const burned = { lowValue: low.value, lowNextIndex: BigInt(low.nextIndex), lowNextValue: low.nextValue, lowIndex: Number(lowIndex), path: path.map((x) => toHex(x, { size: 32 })), root: toHex(root, { size: 32 }) };
-  const r = await proverInputs({ secret, idSecret, ethos, minScore, burned, attestation: xSession ? null : att, signature: a?.signature, xSession, oracle, creator, domainSep: d, xIdMax });
+  const r = await proverInputs({ secret, idSecret, ethos, minScore, burned, attestation: xSession ? null : att, signature: a?.signature, xSession, oracle, minFollowers: Number(flag("--min-followers", "0")), minPosts: Number(flag("--min-posts", "0")), creator, domainSep: d, xIdMax });
   writeFileSync(CIRCUIT + "Prover.toml", r.toml);
   const nargo = process.env.NARGO || "nargo", bb = process.env.BB || "bb";
   execFileSync(nargo, ["execute"], { cwd: CIRCUIT, stdio: "inherit" });
   execFileSync(bb, ["prove", "-b", "target/sealed_bond.json", "-w", "target/sealed_bond.gz", "-o", "target/proof", "--write_vk", "-t", "evm"], { cwd: CIRCUIT, stdio: "inherit" });
   const proof = toHex(readFileSync(CIRCUIT + "target/proof/proof"));
-  const out = { creator, commitment: toHex(r.commitment, { size: 32 }), repId: toHex(r.repId, { size: 32 }), ethosMinScore: r.ethos?.minScore ?? 0, ethosTimestamp: r.ethos?.timestamp ?? "0", xSource: xSession ? 1 : 0, xTimestamp: r.xSession?.timestamp ?? "0", burnedRoot: r.burnedRoot, xIdMax: xIdMax.toString(), accountBefore: before.toISOString(), domain: d, oracle: r.oracleAddr, proof };
+  const out = { creator, commitment: toHex(r.commitment, { size: 32 }), repId: toHex(r.repId, { size: 32 }), ethosMinScore: r.ethos?.minScore ?? 0, ethosTimestamp: r.ethos?.timestamp ?? "0", xSource: xSession ? 1 : 0, xTimestamp: r.xSession?.timestamp ?? "0", minFollowers: Number(flag("--min-followers", "0")), minPosts: Number(flag("--min-posts", "0")), burnedRoot: r.burnedRoot, xIdMax: xIdMax.toString(), accountBefore: before.toISOString(), domain: d, oracle: r.oracleAddr, proof };
   writeFileSync("bond-proof.json", JSON.stringify(out, null, 2));
   console.log(`Saved bond-proof.json. Paste it into the Sealed Bond app to post the bond (creator ${creator}).`);
 } else if (cmd === "exit-args") {

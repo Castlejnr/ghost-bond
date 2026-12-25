@@ -68,7 +68,7 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
             return;
         }
         string memory j = vm.readFile("test/devbond/vectors/mock-attestation.json");
-        assertEq(pi.length, 16, "16 public inputs");
+        assertEq(pi.length, 18, "18 public inputs");
         assertEq(uint256(pi[13]), uint256(j.readBytes32(".burnedRoot")), "burned-list root");
         assertEq(uint256(pi[9]), 1, "Ethos claim on");
         assertEq(uint256(pi[10]), j.readUint(".ethosMinScore"), "Ethos floor");
@@ -147,6 +147,8 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
         if (noPost) {
             c.xSource = 1;
             c.xTimestamp = uint64(vm.parseUint(j.readString(".xSessionTimestamp")));
+            c.minFollowers = uint32(j.readUint(".minFollowers"));
+            c.minPosts = uint32(j.readUint(".minPosts"));
         }
         c.burnedRoot = bl.root(); // the empty list: Solidity's Poseidon2 root must equal the circuit's
         c.proof = proof;

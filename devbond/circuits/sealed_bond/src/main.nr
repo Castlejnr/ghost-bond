@@ -228,6 +228,10 @@ fn main(
     s_signature: [u8; 64],
     s_pub_x: [u8; 32],
     s_pub_y: [u8; 32],
+    s_followers: [u8; 10],
+    s_followers_len: u32,
+    s_posts: [u8; 10],
+    s_posts_len: u32,
     // private: burned-list non-membership witness
     b_low_value: Field,
     b_low_next_index: Field,
@@ -251,6 +255,8 @@ fn main(
     burned_root: pub Field,
     x_source: pub Field,
     x_timestamp: pub Field,
+    min_followers: pub Field,
+    min_posts: pub Field,
 ) {
     // handle: 1..15 bytes, zero padded
     assert((handle_len >= 1) & (handle_len <= HANDLE_MAX));
@@ -261,6 +267,8 @@ fn main(
     }
 
     assert(x_source * (1 - x_source) == 0);
+    min_followers.assert_max_bit_size::<32>();
+    min_posts.assert_max_bit_size::<32>();
     if x_source == 1 {
         // no post: Primus attested X's own answer for the signed-in account
         x_timestamp.assert_max_bit_size::<64>();
@@ -279,10 +287,19 @@ fn main(
             s_signature,
             s_pub_x,
             s_pub_y,
+            s_followers,
+            s_followers_len,
+            s_posts,
+            s_posts_len,
+            min_followers as u32,
+            min_posts as u32,
         );
         assert(att == ethos_attestor); // the factory's Primus attestor, also used for Ethos
     } else {
         assert(x_timestamp == 0);
+        // the post path can't see follower or post counts
+        assert(min_followers == 0);
+        assert(min_posts == 0);
         bond_post(id_secret, domain_hi, domain_lo, type_hi, type_lo, tweet_id, handle, handle_len, x_id, signature, oracle_pub_x, oracle_pub_y, oracle_addr);
     }
 

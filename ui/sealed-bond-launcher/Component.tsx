@@ -83,6 +83,7 @@ const bondConfig: readonly AbiParameter[] = [{
     { name: "commitment", type: "uint256" }, { name: "xIdMax", type: "uint256" }, { name: "repId", type: "uint256" },
     { name: "ethosMinScore", type: "uint16" }, { name: "ethosTimestamp", type: "uint64" },
     { name: "voucherRewardBps", type: "uint16" }, { name: "xSource", type: "uint8" }, { name: "xTimestamp", type: "uint64" },
+    { name: "minFollowers", type: "uint32" }, { name: "minPosts", type: "uint32" },
     { name: "revealOnBreak", type: "bool" },
     { name: "burnedRoot", type: "uint256" }, { name: "proof", type: "bytes" },
   ],
@@ -233,6 +234,19 @@ function BondChecks({ checks, m }: { checks: Check[]; m: Messages }) {
   );
 }
 
+// ── Bond tier: Tier 1 is the highest, as in team-ranking badges; earned only when every rule passes ──
+function TierLine({ tier, checkedAgo, m }: { tier: number; checkedAgo: number | null; m: Messages }) {
+  const name = tier === 1 ? m.bondTier1 : tier === 2 ? m.bondTier2 : tier === 3 ? m.bondTier3 : m.bondTierNone;
+  const tone = tier === 1 ? "#2e6b3f" : tier === 2 ? night : tier === 3 ? moss : wax;
+  return (
+    <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+      <span style={{ border: `2px solid ${tone}`, color: tone, borderRadius: 999, padding: "4px 12px", fontWeight: 800, fontSize: 14 }}>{name}</span>
+      <span style={muted}>{checkedAgo === null ? m.checkedAtLaunch : m.checkedAgo.replace("{n}", String(checkedAgo))}</span>
+      <span style={{ ...muted, flexBasis: "100%" }}>{m.tierRules}</span>
+    </div>
+  );
+}
+
 // ── What stays private, what is public, whom you trust (borrowed from L2BEAT's privacy pages) ──
 function PrivacyBox({ m }: { m: Messages }) {
   const col = (title: string, items: string[]) => (
@@ -301,7 +315,7 @@ function Datum({ label, children }: { label: string; children: ReactNode }) {
 }
 
 // ── bond-proof.json from devbond/cli ──────────────────────────────────────
-type Bond = { creator: string; commitment: string; xIdMax: string; repId: string; ethosMinScore: number; ethosTimestamp: string; xSource: number; xTimestamp: string; burnedRoot: string; proof: string };
+type Bond = { creator: string; commitment: string; xIdMax: string; repId: string; ethosMinScore: number; ethosTimestamp: string; xSource: number; xTimestamp: string; minFollowers: number; minPosts: number; burnedRoot: string; proof: string };
 
 function parseBond(text: string): Bond | null {
   try {
@@ -316,11 +330,15 @@ function parseBond(text: string): Bond | null {
     const burnedRoot = typeof j.burnedRoot === "string" ? j.burnedRoot : "";
     const xSource = j.xSource === 1 ? 1 : 0;
     const xTimestamp = typeof j.xTimestamp === "string" ? j.xTimestamp : "0";
+    const count = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 4294967295 ? v : -1);
+    const minFollowers = j.minFollowers === undefined ? 0 : count(j.minFollowers);
+    const minPosts = j.minPosts === undefined ? 0 : count(j.minPosts);
+    if (minFollowers < 0 || minPosts < 0 || (xSource === 0 && (minFollowers > 0 || minPosts > 0))) return null;
     if (!hashPattern.test(burnedRoot) || !unsigned.test(xTimestamp) || (xSource === 0 && xTimestamp !== "0")) return null;
     if (ethosMinScore < 0 || ethosMinScore > 2800 || !unsigned.test(ethosTimestamp)) return null;
     if (!addressPattern.test(creator) || !hashPattern.test(commitment) || !unsigned.test(xIdMax) || !hashPattern.test(repId)) return null;
     if (!/^0x([a-f0-9]{2}){1000,40000}$/i.test(proof)) return null;
-    return { creator: creator.toLowerCase(), commitment, xIdMax, repId, ethosMinScore, ethosTimestamp, xSource, xTimestamp, burnedRoot, proof };
+    return { creator: creator.toLowerCase(), commitment, xIdMax, repId, ethosMinScore, ethosTimestamp, xSource, xTimestamp, minFollowers, minPosts, burnedRoot, proof };
   } catch {
     return null;
   }
@@ -397,6 +415,7 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
         xIdMax: BigInt(draft.bond.xIdMax), repId: BigInt(draft.bond.repId),
         ethosMinScore: draft.bond.ethosMinScore, ethosTimestamp: BigInt(draft.bond.ethosTimestamp),
         voucherRewardBps: draft.voucherRewardBps, xSource: draft.bond.xSource, xTimestamp: BigInt(draft.bond.xTimestamp),
+        minFollowers: draft.bond.minFollowers, minPosts: draft.bond.minPosts,
         revealOnBreak: draft.revealOnBreak,
         burnedRoot: BigInt(draft.bond.burnedRoot), proof: draft.bond.proof,
       }]);
@@ -551,6 +570,11 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
   const rewardBps = timeline === null ? null : (timeline >> 152n) & 0xffffn;
   const noPost = timeline !== null && ((timeline >> 168n) & 0xffn) === 1n;
   const onTheLine = timeline !== null && ((timeline >> 176n) & 1n) === 1n;
+  const bondTier = timeline === null ? null : Number((timeline >> 177n) & 3n);
+  const minFollowers = timeline === null ? null : Number((timeline >> 179n) & 0xffffffffn);
+  const minPosts = timeline === null ? null : Number((timeline >> 211n) & 0xffffn);
+  const checkedDay = timeline === null ? null : Number(timeline >> 227n);
+  const checkedAgo = checkedDay === null || checkedDay === 0 ? null : Math.max(0, Math.floor((Date.now() / 1000 - (1704067200 + checkedDay * 86400)) / 86400));
   const now = BigInt(Math.floor(Date.now() / 1000));
   const raiseOpen = phase === 0n && deadline !== null && now < deadline;
   const raiseMissed = (phase === 0n && deadline !== null && now >= deadline) || phase === 4n;
@@ -652,6 +676,9 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
     { ok: atRisk !== null && atRisk > 0n ? "pass" : "warn", label: m.chkRisk, detail: atRisk !== null ? bnb(atRisk, m.unknown) : m.chkRiskNone },
     { ok: vouchedWei !== null && vouchedWei > 0n ? "pass" : "warn", label: m.chkVouch, detail: vouchedWei !== null && vouchedWei > 0n ? bnb(vouchedWei, m.unknown) : m.chkVouchNone },
     { ok: onTheLine ? "pass" : "warn", label: m.chkLine, detail: onTheLine ? m.ifBrokenNamed : m.ifBrokenSealed },
+    ...(minFollowers !== null && (minFollowers > 0 || (minPosts ?? 0) > 0)
+      ? [{ ok: (minFollowers >= 100 && (minPosts ?? 0) >= 100 ? "pass" : "warn") as Check["ok"], label: m.chkActive, detail: `${m.atLeast} ${minFollowers} ${m.followersWord} · ${m.atLeast} ${minPosts} ${m.postsWord}` }]
+      : []),
     ...(ethosMin !== null && ethosMin > 0 ? [{ ok: "pass" as const, label: m.chkEthos, detail: `${m.atLeast} ${ethosMin}` }] : []),
   ];
 
@@ -667,7 +694,11 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
             <div style={{ border: `1px solid ${rule}`, borderRadius: 13, padding: "clamp(15px, 4vw, 24px)", background: "#efe7d4", display: "grid", gap: 12 }}>
               <Seal state={seal} m={m} />
               <p style={{ margin: 0, fontSize: 15 }}>{story}</p>
+              {bondTier !== null && <TierLine tier={bondTier} checkedAgo={checkedAgo} m={m} />}
               {timeline !== null && <BondChecks checks={checks} m={m} />}
+              {timeline !== null && (
+                <p style={muted}><strong>{m.devControls}:</strong> {m.devControlsText.replace("{date}", phase !== null && phase >= 1n ? dateOf(unlockAt, locale, m.unknown) : m.unlockAfterLaunch)}</p>
+              )}
               <dl style={{ ...columns, margin: 0 }}>
                 <Datum label={m.bondAccountBefore}>{accountBefore(asUnits(s?.xIdMax), locale, m.unknown)}</Datum>
                 <Datum label={m.bondTokens}>{tokens(asUnits(s?.bondTokens), m.notYet)}</Datum>
