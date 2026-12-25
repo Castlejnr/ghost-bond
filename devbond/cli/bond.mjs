@@ -34,7 +34,7 @@ import {
 import { recoverAddress } from "viem";
 
 const X_VERIFIER = "0x236C4AF8e0674fB22a139DDE4C2A518CBA819932"; // BSC Testnet
-const FACTORY = process.env.BOND_FACTORY || "0xCFF12955652507cdac23271759b336BaF474dd40"; // see devbond/DEPLOYMENTS.md
+const FACTORY = process.env.BOND_FACTORY || "0xD6e04736824597F7a77d03A18A63608ED62fEa93"; // see devbond/DEPLOYMENTS.md
 const ORACLE_API = "https://verifyx.taxed.fun/prove";
 const RPC = process.env.BSC_TESTNET_RPC_URL || "https://data-seed-prebsc-1-s1.bnbchain.org:8545";
 const CIRCUIT = new URL("../circuits/sealed_bond/", import.meta.url).pathname;
