@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "probe, providers (legacy configs; handle = comma-separated ids), builder (x.com catalog; handle = search term), or version (handle = id@x.y.z,... full Builder version JSON)"
+        description: "probe, providers (legacy configs; handle = comma-separated ids), builder (x.com catalog; handle = search term), version (handle = id@x.y.z,...), or xweb (grep x.com web bundle for GraphQL ops; handle = comma-separated op names)"
         required: true
         default: probe
       handle:
@@ -98,6 +98,18 @@ jobs:
             curl -s -m 30 -H 'accept: application/json' "https://build.reclaimprotocol.org/providers/$id/versions/$v" | python3 -c 'import sys,json; print(json.dumps(json.load(sys.stdin), indent=1))' | head -c 30000
             echo
           done
+      - name: X web bundle ops
+        if: inputs.mode == 'xweb'
+        working-directory: .
+        env:
+          OPS: ${{ inputs.handle }}
+        run: |
+          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
+          curl -s -m 30 -A "$UA" https://x.com/ -o home.html
+          grep -oE 'https://abs\.twimg\.com/responsive-web/client-web[^"]*/main\.[a-z0-9]+\.js' home.html | head -1 > main.txt; cat main.txt
+          curl -s -m 60 -A "$UA" "$(cat main.txt)" -o main.js; wc -c main.js
+          for op in ${OPS//,/ }; do echo "== $op"; grep -oE "queryId:\"[^\"]+\",operationName:\"$op\"[^}]{0,1500}" main.js | head -2; done
+          echo "== 1.1 endpoints"; grep -oE '"/1\.1/account/[a-z_./]+"|account/(settings|verify_credentials)\.json' main.js | sort | uniq -c | head
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
