@@ -249,6 +249,11 @@ abstract contract GhostDividendsCore is Initializable, ReentrancyGuardUpgradeabl
         pendingRevenue = 0;
         carryOver = 0;
 
+        // Keep back the fee for the next Trigger close before splitting, so a round that
+        // pays out everything still schedules the next one and rounds keep closing by themselves.
+        uint256 reserve = _triggerReserve(revenue);
+        revenue -= reserve;
+
         EpochInfo storage info = _epochs[epoch];
         uint256 eligible = activeNotes;
         uint256 perNote = 0;
@@ -271,7 +276,20 @@ abstract contract GhostDividendsCore is Initializable, ReentrancyGuardUpgradeabl
         currentEpoch = epoch + 1;
         epochStartedAt = block.timestamp;
 
+        carryOver += reserve;
         _maybeSchedule();
+    }
+
+    /// @dev The Trigger fee to hold back at a close, or zero when no Trigger is set, one is
+    ///      already pending, the fee can't be read or the round can't cover it.
+    function _triggerReserve(uint256 available) internal view returns (uint256) {
+        address svc = triggerService;
+        if (svc == address(0) || hasPendingTrigger) return 0;
+        try IFlapTriggerService(svc).getFee() returns (uint256 f) {
+            return f <= available ? f : 0;
+        } catch {
+            return 0;
+        }
     }
 
     /// @dev Ask the Flap Trigger service to close the next epoch. The fee is taken

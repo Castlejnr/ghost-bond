@@ -463,6 +463,33 @@ abstract contract GhostDividendsTestBase is Test {
         trig.fire(1); // replay
     }
 
+    function test_triggerKeepsSchedulingWhenRoundsPayOutEverything() public {
+        GhostDividendsCore v = _deploy(address(trig));
+        vm.startPrank(alice);
+        token.approve(address(v), type(uint256).max);
+        vm.stopPrank();
+        _shield(v, alice, MA, 2); // no revenue yet, so nothing scheduled
+        assertFalse(v.hasPendingTrigger());
+        _pay(v, 0.1 ether);
+        _close(v); // epoch 1: no earners, carried; schedules epoch 2's close
+        assertEq(trig.count(), 1);
+
+        vm.warp(block.timestamp + v.epochLength());
+        trig.fire(1); // epoch 2 splits everything across 2 notes...
+        assertEq(v.currentEpoch(), 3);
+        assertEq(trig.count(), 2); // ...but its close kept back the fee for epoch 3's close
+        (, uint256 perNote,,,,,,) = v.getEpoch(2);
+        assertEq(perNote, (0.099 ether - 0.001 ether) / 2);
+
+        // No new revenue: epoch 2's unclaimed shares roll forward and pay for the next closes.
+        for (uint256 id = 2; id <= 4; id++) {
+            vm.warp(block.timestamp + v.epochLength());
+            trig.fire(id);
+            assertEq(trig.count(), id + 1);
+        }
+        assertEq(v.currentEpoch(), 6);
+    }
+
     function test_gasRing16And32() public {
         // 32 notes, ring sizes 16 and 32
         _shield(vault, alice, MA, 16);

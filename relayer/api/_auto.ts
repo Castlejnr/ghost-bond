@@ -14,6 +14,7 @@ export const vaultAbi = parseAbi([
   "function vaultStatus() view returns (uint256 epoch, uint256 nextCloseAt, uint256 earningNotes, uint256 waitingNotes, uint256 poolThisEpoch, uint256 claimableEpoch, uint256 sharePerNote, uint256 claimsMade)",
   "function getNote(uint256 noteId) view returns (address owner, uint256 activeFrom, uint256 exitEpoch, uint256 px, uint256 py)",
   "function isKeyImageUsed(uint256 ix, uint256 iy) view returns (bool)",
+  "function closeEpoch()",
 ]);
 
 export type StoredClaim = {
@@ -157,11 +158,25 @@ export async function runDue(opts: { maxSends?: number; minGapMs?: number } = {}
       changed = true;
       continue;
     }
-    let status;
+    let status: readonly [bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint];
     try {
       status = await pub.readContract({ address: vault as Address, abi: vaultAbi, functionName: "vaultStatus" });
     } catch {
       continue;
+    }
+    // A round is overdue (no Trigger scheduled, or delivery stuck): close it so waiting claims can go.
+    // closeEpoch is open to anyone once due; this only spends a little relayer gas.
+    const now = BigInt(Math.floor(Date.now() / 1000));
+    if (now > status[1] + 120n && list.some((c) => BigInt(c.epoch) >= status[0])) {
+      try {
+        const sim = await pub.simulateContract({ account, address: vault as Address, abi: vaultAbi, functionName: "closeEpoch" });
+        const hash = await wallet.writeContract({ ...sim.request, type: "legacy", gasPrice: parseGwei("1") } as any);
+        await pub.waitForTransactionReceipt({ hash, timeout: 30_000 });
+        sent.push(hash);
+        status = await pub.readContract({ address: vault as Address, abi: vaultAbi, functionName: "vaultStatus" });
+      } catch {
+        /* someone else closed it, or it isn't due yet */
+      }
     }
     const claimable = status[5];
     const keep: StoredClaim[] = [];
