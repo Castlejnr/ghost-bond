@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Sealed Dev Bond · Bond helper</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header class="glass-bar">
+      <span class="brand">Sealed Dev Bond</span>
+      <span class="sub">Bond helper</span>
+    </header>
+    <main id="app">
+      <section class="intro">
+        <h1>Bond your X account without naming it</h1>
+        <p>Everything here runs in this browser. Your handle, your X ID and your secrets never leave it, and nothing is posted on X.</p>
+      </section>
+
+      <ol class="steps">
+        <li class="card" id="step-wallet">
+          <div class="head"><span class="num">1</span><h2>Launch wallet</h2><span class="state" data-state></span></div>
+          <p class="hint">The wallet that will create the launch on Flap. The proof only works for this wallet.</p>
+          <div class="row">
+            <input id="creator" placeholder="0x…" autocomplete="off" spellcheck="false" />
+            <button id="use-wallet" class="secondary">Use my wallet</button>
+          </div>
+        </li>
+
+        <li class="card" id="step-identity">
+          <div class="head"><span class="num">2</span><h2>Bond identity</h2><span class="state" data-state></span></div>
+          <p class="hint">One identity per X account, reused for every launch, so your kept bonds add up to one track record. It is saved in this browser; keep the backup somewhere safe.</p>
+          <div class="row">
+            <button id="new-identity">Make my identity</button>
+            <label class="secondary file">Restore a backup<input id="restore-identity" type="file" accept="application/json" hidden /></label>
+            <button id="backup-identity" class="secondary" hidden>Download backup</button>
+          </div>
+        </li>
+
+        <li class="card" id="step-x">
+          <div class="head"><span class="num">3</span><h2>Prove your X account</h2><span class="state" data-state></span></div>
+          <p class="hint">Scan the code with your phone and sign in to X inside Reclaim's verifier. Nothing to install. Reclaim checks the account; the chain never learns which one it is.</p>
+          <div class="row"><button id="start-x">Show the code</button></div>
+          <div id="qr-box" class="qr" hidden>
+            <canvas id="qr"></canvas>
+            <p class="hint">Waiting for your phone… keep this page open.</p>
+            <a id="qr-link" class="link" target="_blank" rel="noopener">Open on this device instead</a>
+          </div>
+          <div id="x-result" class="result" hidden></div>
+        </li>
+
+        <li class="card" id="step-terms">
+          <div class="head"><span class="num">4</span><h2>What to prove</h2><span class="state" data-state></span></div>
+          <p class="hint">Only these floors reach the chain, never your exact counts. Tier 2 needs 100 followers and 100 posts.</p>
+          <div class="grid">
+            <label>Account made before<select id="before"><option value="1">1 year ago</option><option value="3">3 years ago</option><option value="0.1">1 month ago</option></select></label>
+            <label>Followers at least<input id="min-followers" type="number" min="0" value="100" /></label>
+            <label>Posts at least<input id="min-posts" type="number" min="0" value="100" /></label>
+          </div>
+        </li>
+
+        <li class="card" id="step-prove">
+          <div class="head"><span class="num">5</span><h2>Make the bond proof</h2><span class="state" data-state></span></div>
+          <p class="hint">About a minute or two on a laptop. Your phone is only for the code above.</p>
+          <div class="row"><button id="prove" disabled>Make the proof</button></div>
+          <div id="progress" class="progress" hidden>
+            <div class="bar"><span></span></div>
+            <p id="progress-text" class="hint"></p>
+          </div>
+          <div id="done" class="result" hidden>
+            <p><strong>Your bond proof is ready.</strong> Paste it into the Sealed Bond launch form on Flap.</p>
+            <div class="row">
+              <button id="copy-proof">Copy bond proof</button>
+              <button id="dl-proof" class="secondary">Download bond-proof.json</button>
+            </div>
+            <p class="hint">Also keep <strong>bond-secret.json</strong>: it is the only way to end this launch's bond early. It names your account, so keep it private.</p>
+            <div class="row"><button id="dl-secret" class="secondary">Download bond-secret.json</button></div>
+          </div>
+        </li>
+      </ol>
+      <p id="error" class="error" role="alert" hidden></p>
+      <footer class="foot">A tool for devs. The launch itself happens in the Sealed Bond app on Flap.</footer>
+    </main>
+    <div id="toast" class="toast" hidden></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
