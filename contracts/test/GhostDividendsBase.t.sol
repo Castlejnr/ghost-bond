@@ -520,6 +520,39 @@ abstract contract GhostDividendsTestBase is Test {
         assertLt(large, small + 20_000, "does not grow with holders");
     }
 
+    /// With a weak Fiat–Shamir challenge (key image not hashed), a holder alone in a round could
+    /// solve for a fresh key image on every try and claim again and again. The challenge binds it.
+    function test_ringOfOneCannotMintSecondKeyImage() public {
+        _shield(vault, alice, MA, 1);
+        _pay(vault, 1 ether);
+        _close(vault);
+        _pay(vault, 0);
+        _close(vault);
+        uint256[] memory ring = _range(0, 1);
+        Sig memory honest = _sign(vault, 2, ring, 0, MA, 0, fresh, 0);
+        _claim(vault, 2, ring, honest, fresh, 0);
+
+        Sig memory forged = _sign(vault, 2, ring, 0, MA, 0, fresh, 0);
+        string[] memory a = new string[](12);
+        (,,,,,, uint256 hx, uint256 hy) = vault.getEpoch(2);
+        a[0] = "forge1";
+        a[1] = block.chainid.toString();
+        a[2] = address(vault).toHexString();
+        a[3] = "2";
+        a[4] = fresh.toHexString();
+        a[5] = "0";
+        a[6] = vm.toString(MA);
+        a[7] = "0";
+        a[8] = hx.toString();
+        a[9] = hy.toString();
+        a[10] = "0";
+        a[11] = "0";
+        (forged.c0, forged.s, forged.ki[0], forged.ki[1]) = abi.decode(_node(a), (uint256, uint256[], uint256, uint256));
+        assertTrue(forged.ki[0] != honest.ki[0], "forgery carries a new key image");
+        vm.expectRevert(bytes(unicode"Invalid ring signature / 环签名无效"));
+        _claim(vault, 2, ring, forged, fresh, 0);
+    }
+
     function test_gasRing16And32() public {
         // 32 notes, ring sizes 16 and 32
         _shield(vault, alice, MA, 16);

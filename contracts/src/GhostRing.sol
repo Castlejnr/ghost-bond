@@ -102,8 +102,15 @@ library GhostRing {
         revert(unicode"hashToCurve failed / 哈希到曲线失败");
     }
 
-    function _challenge(bytes32 m, uint256 lx, uint256 ly, uint256 rx, uint256 ry) private pure returns (uint256) {
-        return uint256(keccak256(abi.encodePacked(m, lx, ly, rx, ry))) % N;
+    /// @dev Strong Fiat–Shamir: the key image is part of every challenge. Without it, a holder whose
+    ///      ring has one member could pick their commitments first and then solve for a different
+    ///      key image each time, claiming the same note again and again.
+    function _challenge(bytes32 m, uint256 ix, uint256 iy, uint256 lx, uint256 ly, uint256 rx, uint256 ry)
+        private
+        pure
+        returns (uint256)
+    {
+        return uint256(keccak256(abi.encodePacked(m, ix, iy, lx, ly, rx, ry))) % N;
     }
 
     /// @notice Verify a ring signature.
@@ -144,7 +151,7 @@ library GhostRing {
             (ax, ay) = ecMul(hx, hy, si);
             (bx, by) = ecMul(ix, iy, c);
             (uint256 rx, uint256 ry) = ecAdd(ax, ay, bx, by);
-            c = _challenge(m, lx, ly, rx, ry);
+            c = _challenge(m, ix, iy, lx, ly, rx, ry);
         }
         return c == c0;
     }

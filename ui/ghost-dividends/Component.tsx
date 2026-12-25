@@ -166,8 +166,9 @@ function claimMessage(chainId: bigint, vault: Address, epoch: bigint, ring: bigi
   );
 }
 
-function challenge(m: Hex, L: Pt, R: Pt): bigint {
-  return BigInt(keccak256(encodePacked(["bytes32", "uint256", "uint256", "uint256", "uint256"], [m, L.x, L.y, R.x, R.y]))) % FN;
+function challenge(m: Hex, I: Pt, L: Pt, R: Pt): bigint {
+  // Strong Fiat–Shamir: the key image is hashed into every challenge, as GhostRing.sol does.
+  return BigInt(keccak256(encodePacked(["bytes32", "uint256", "uint256", "uint256", "uint256", "uint256", "uint256"], [m, I.x, I.y, L.x, L.y, R.x, R.y]))) % FN;
 }
 
 function nonce(x: bigint, m: Hex, tag: bigint): bigint {
@@ -182,11 +183,11 @@ function signRing(m: Hex, ring: Pt[], pi: number, x: bigint, H: Pt) {
   const c: bigint[] = new Array(n);
   const s: bigint[] = new Array(n);
   const alpha = nonce(x, m, BigInt(n));
-  c[(pi + 1) % n] = challenge(m, ptMul(GEN, alpha), ptMul(H, alpha));
+  c[(pi + 1) % n] = challenge(m, I, ptMul(GEN, alpha), ptMul(H, alpha));
   for (let k = 1; k < n; k++) {
     const i = (pi + k) % n;
     s[i] = nonce(x, m, BigInt(i) + 1000n);
-    c[(i + 1) % n] = challenge(m, mulAdd(GEN, s[i], ring[i], c[i]), mulAdd(H, s[i], I, c[i]));
+    c[(i + 1) % n] = challenge(m, I, mulAdd(GEN, s[i], ring[i], c[i]), mulAdd(H, s[i], I, c[i]));
   }
   s[pi] = md(alpha - c[pi] * x, FN);
   return { c0: c[0], s, keyImage: I };

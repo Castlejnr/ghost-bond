@@ -2,8 +2,15 @@
   "name": "ghost-ring",
   "version": "0.1.0",
   "private": true,
-  
   "description": "Ghost Dividends ring signer (BN254, plain BigInt) shared by tests, relayer and the Flap UI package",
-  "scripts": { "selftest": "node --experimental-strip-types --no-warnings selftest.ts" },
-  "dependencies": { "viem": "2.58.15" }
+  "scripts": {
+    "selftest": "node --experimental-strip-types --no-warnings selftest.ts",
+    "crosscheck": "node --experimental-strip-types --no-warnings crosscheck.ts"
+  },
+  "dependencies": {
+    "viem": "2.58.15"
+  },
+  "devDependencies": {
+    "@noble/curves": "^2.5.2"
+  }
 }

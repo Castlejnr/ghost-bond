@@ -22,6 +22,9 @@ jobs:
       - name: Ring signer self-test
         run: npm run selftest
         working-directory: sdk
+      - name: Ring signer cross-check against @noble/curves
+        run: npm run crosscheck
+        working-directory: sdk
       - uses: foundry-rs/foundry-toolchain@v1
       - name: Build
         run: forge build --sizes

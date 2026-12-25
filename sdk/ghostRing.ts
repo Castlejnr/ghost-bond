@@ -179,10 +179,14 @@ export function noteSecret(master: Hex, vault: Address, index: bigint): bigint {
 
 export const publicKey = (x: bigint): Point => mul(G, x);
 
-function challenge(m: Hex, L: Point, R: Point): bigint {
+function challenge(m: Hex, I: Point, L: Point, R: Point): bigint {
+  // Strong Fiat–Shamir: the key image I is hashed into every challenge (see GhostRing._challenge).
   return (
-    BigInt(keccak256(encodePacked(["bytes32", "uint256", "uint256", "uint256", "uint256"], [m, L.x, L.y, R.x, R.y]))) %
-    N
+    BigInt(
+      keccak256(
+        encodePacked(["bytes32", "uint256", "uint256", "uint256", "uint256", "uint256", "uint256"], [m, I.x, I.y, L.x, L.y, R.x, R.y]),
+      ),
+    ) % N
   );
 }
 
@@ -215,13 +219,13 @@ export function signRing(m: Hex, ring: Point[], pi: number, x: bigint, H: Point)
   const c: bigint[] = new Array(n);
   const s: bigint[] = new Array(n);
   const alpha = nonce(x, m, BigInt(n));
-  c[(pi + 1) % n] = challenge(m, mul(G, alpha), mul(H, alpha));
+  c[(pi + 1) % n] = challenge(m, I, mul(G, alpha), mul(H, alpha));
   for (let k = 1; k < n; k++) {
     const i = (pi + k) % n;
     s[i] = nonce(x, m, BigInt(i) + 1000n);
     const L = mulAdd(G, s[i], ring[i], c[i]);
     const R = mulAdd(H, s[i], I, c[i]);
-    c[(i + 1) % n] = challenge(m, L, R);
+    c[(i + 1) % n] = challenge(m, I, L, R);
   }
   s[pi] = mod(alpha - c[pi] * x, N);
   return { c0: c[0], s, keyImage: I };
@@ -234,7 +238,7 @@ export function verifyRing(m: Hex, ring: Point[], H: Point, sig: RingSignature):
   for (let i = 0; i < ring.length; i++) {
     const L = mulAdd(G, sig.s[i], ring[i], c);
     const R = mulAdd(H, sig.s[i], sig.keyImage, c);
-    c = challenge(m, L, R);
+    c = challenge(m, sig.keyImage, L, R);
   }
   return c === sig.c0;
 }
