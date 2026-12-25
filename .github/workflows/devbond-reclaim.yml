@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "probe"
+        description: "probe, or providers (read Reclaim provider configs; handle input = comma-separated provider ids)"
         required: true
         default: probe
       handle:
@@ -29,6 +29,16 @@ jobs:
       run:
         working-directory: devbond/reclaim
     steps:
+      - name: Provider configs
+        if: inputs.mode == 'providers'
+        env:
+          IDS: ${{ inputs.handle }}
+        run: |
+          for id in ${IDS//,/ }; do
+            echo "== $id"
+            curl -s -m 30 "https://api.reclaimprotocol.org/api/providers/$id/configs?versionNumber=&allowedTags=" | jq -c '.' | head -c 6000
+            echo
+          done
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
