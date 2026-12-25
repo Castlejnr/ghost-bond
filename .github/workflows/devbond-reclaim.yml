@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "probe, or providers (read Reclaim provider configs; handle input = comma-separated provider ids)"
+        description: "probe, providers (legacy configs; handle = comma-separated ids), or builder (Builder auth metadata + x.com catalog; handle = search term)"
         required: true
         default: probe
       handle:
@@ -39,6 +39,32 @@ jobs:
             echo "== $id"
             curl -s -m 30 "https://api.reclaimprotocol.org/api/providers/$id/configs?versionNumber=&allowedTags=" | head -c 8000
             echo
+          done
+      - name: Builder catalog and auth metadata
+        if: inputs.mode == 'builder'
+        working-directory: .
+        env:
+          Q: ${{ inputs.handle }}
+        run: |
+          B=https://build.reclaimprotocol.org
+          echo "== auth metadata"; curl -s -m 30 "$B/auth/.well-known/oauth-authorization-server" | head -c 3000; echo
+          echo "== register (https redirect)"
+          curl -s -m 30 -X POST "$B/auth/oauth2/register" -H 'content-type: application/json' \
+            -d '{"client_name":"Ghost Bond setup","redirect_uris":["https://ghostbond.vercel.app/api/reclaim-setup"],"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],"response_types":["code"],"scope":"openid profile email offline_access"}' \
+            | python3 -c 'import sys,json; d=json.load(sys.stdin); print({k:(v if k!="client_secret" else "(hidden)") for k,v in d.items()})' || true
+          echo "== providers q=$Q"
+          curl -s -m 30 "$B/providers?q=$Q&limit=50" -o prov.json -w "status %{http_code}\n"
+          python3 - <<'PY'
+          import json
+          d=json.load(open("prov.json"))
+          items=d.get("data",d) if isinstance(d,dict) else d
+          if isinstance(items,dict): items=items.get("items") or items.get("providers") or [items]
+          for p in items[:60]:
+              print(json.dumps(p)[:600])
+          PY
+          for id in $(python3 -c 'import json;d=json.load(open("prov.json"));i=d.get("data",d);i=i.get("items",i) if isinstance(i,dict) else i;print(" ".join(p.get("id","") for p in i[:60]))'); do
+            echo "== provider $id"
+            curl -s -m 30 "$B/providers/$id" | python3 -c 'import sys,json; d=json.load(sys.stdin); d=d.get("data",d); v=d.get("liveVersion") or d.get("version") or {}; print(d.get("title") or d.get("name"), "|", v.get("initialUrl"), "|", [ (r.get("url"), [m.get("value") for m in r.get("responseMatches",[])][:6], [x.get("jsonPath") or x.get("regex") for x in r.get("responseRedactions",[])][:6]) for r in v.get("requests",[])][:4], "|", json.dumps(d.get("dataPoints") or v.get("dataPoints"))[:400])' || true
           done
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
