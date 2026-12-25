@@ -1,15 +1,15 @@
 # Sealed Dev Bond: BNB Testnet (chain 97)
 
-Deployed Dec 24, 2026 by `script/DeploySealedBond.s.sol` through the `BNB testnet` workflow, against the Trigger-wired Ghost Dividends vault factory, with the sealed track record, vouches with voucher rewards, the private Ethos score floor, the burned list by burn tag, the no-post X proof and the dev's choice on reveal. (Retired: `0xbC58dd656a8e05293268599c2915B1B886E7e5f7`, first vault factory; `0xe817882fcefEEB73E7570A591dE78ca0Ebca9ec7`, before the track record; `0x4B0B856Bd7EAd20945d9C22Fd5a0F7776b271E45`, before Ethos and the burned list; `0xC8196E45025e4654127f27675B82598C6a79b413`, before voucher rewards and the no-post proof.)
+Deployed Dec 24, 2026 by `script/DeploySealedBond.s.sol` through the `BNB testnet` workflow, against the Trigger-wired Ghost Dividends vault factory, with the sealed track record, vouches with voucher rewards, the private Ethos score floor, the burned list by burn tag, the no-post X proof and the dev's choice on reveal. (Retired: `0xbC58dd656a8e05293268599c2915B1B886E7e5f7`, first vault factory; `0xe817882fcefEEB73E7570A591dE78ca0Ebca9ec7`, before the track record; `0x4B0B856Bd7EAd20945d9C22Fd5a0F7776b271E45`, before Ethos and the burned list; `0xC8196E45025e4654127f27675B82598C6a79b413`, before voucher rewards and the no-post proof; `0x02a196f0943a79620e61219D57334697F3182434` and `0xA5E4Cb64261114AfE85aEd0dbecbA8E1D96B03e5`, before sealed breaks left no trace and the new vault factory.)
 
 | Contract | Address |
 |---|---|
-| SealedBondLauncherFactory (lf-v1) | `0x02a196f0943a79620e61219D57334697F3182434` |
+| SealedBondLauncherFactory (lf-v1) | `0x16dB5C1DbaDDdC10e28813E709b01b22AE00177F` |
 | UpgradeableBeacon | read `beacon()` on the factory |
-| SealedBondLauncher implementation (beacon) | `0x27357b11B36eE17c1785A00A4D1BF8Cf5eD5B6C4` |
-| BondHonkVerifier (UltraHonk, circuits/sealed_bond) | `0x74c9B7268bF6dB7acDAc911c2f858269218336ff` |
-| SealedBondBurnList (burn tags, Poseidon2 indexed Merkle tree) | `0x190eBaA01C45863c3F2910C6AB643f1686E51C40` |
-| Poseidon2Hasher (vendored zemse/poseidon2-evm Yul) | `0x7e4931Dc42ec19b6BEfE1fF5443aD782ACe9724E` |
+| SealedBondLauncher implementation (beacon) | `0xCfBffC816c16f3f2De6A0b1C1D3F7d20d64F9D0e` |
+| BondHonkVerifier (UltraHonk, circuits/sealed_bond) | `0xC33b104a8A6D4b84CBeb235310D680C8c860C658` |
+| SealedBondBurnList (burn tags, Poseidon2 indexed Merkle tree) | `0x6683F6e0aB0F31Dc78Aeb571014Beb7f6aC82926` |
+| Poseidon2Hasher (vendored zemse/poseidon2-evm Yul) | `0x829beAeD5F3B91dAAD6F96490021AFB7F2d8eCd7` |
 | RelationsLib (CREATE2, salt 0) | `0x68d8cbFe6d532E97c2e8739e6091df2E9bEbe89c` |
 | ZKTranscriptLib (CREATE2, salt 0) | `0x985cB0d2dD643C2B252Ea563d8E65Ef339a86886` |
 
@@ -18,7 +18,7 @@ Wired to:
 | | |
 |---|---|
 | Pool Launch Portal (Hub) | `0x000042108465206185A077Edc3F3fd2b49060000` |
-| Ghost Dividends vault factory (VAULT slot) | `0xe560f17C56b3058c79CF0F1CEFd8918e22330e8d` |
+| Ghost Dividends vault factory (VAULT slot) | `0x7BC1c9FB466CcbAf60846f8947071Ad3fB07F1e1` |
 | Flap Trigger | `0x560E9830926C9e0EB98a59c6b9902383Fc0D9Eb2` |
 | Primus Network attestor (no-post X proof and Ethos score) | `0x0DE886e31723e64Aa72e51977B14475fB66a9f72` |
 | Flap X Verifier | `0x236C4AF8e0674fB22a139DDE4C2A518CBA819932` (oracle `0xDE3C6ceF1e75e8A7EA6eEd7bf65EE627214F0d87`) |
