@@ -305,9 +305,17 @@ contract SealedBondLauncherTest is Test {
         assertEq(l.unlockAt(), block.timestamp + 30 days);
         assertEq(l.triggerRequestId(), 1);
         assertEq(trig.after_(1), l.unlockAt());
-        // tax: everything to the Ghost vault factory's VAULT slot
+        // tax: 70% to the Ghost vault factory's VAULT slot, 30% to Flap's own BNB holder dividends
+        assertEq(portal.lastFeeCount(), 2);
         assertEq(portal.lastFeeType(), uint8(IPortalTypes.FeeSlotType.VAULT));
-        assertEq(portal.lastFeeBps(), 10_000);
+        assertEq(portal.lastFeeBps(), 7_000);
+        assertEq(portal.lastFee2Type(), uint8(IPortalTypes.FeeSlotType.DIVIDEND));
+        assertEq(portal.lastFee2Bps(), 3_000);
+        IPortalTypes.FeeConfigDividend memory fd = abi.decode(portal.lastFee2Config(), (IPortalTypes.FeeConfigDividend));
+        assertEq(fd.dividendToken, address(0), "dividends paid in the quote token (BNB)");
+        // Flap requires the share floor within 0.001%..0.1% of supply
+        assertGe(fd.minimumShareBalance, l.TOTAL_SUPPLY() / 100_000);
+        assertLe(fd.minimumShareBalance, l.TOTAL_SUPPLY() / 1_000);
         IPortalTypes.FeeConfigVault memory fv = abi.decode(portal.lastFeeConfig(), (IPortalTypes.FeeConfigVault));
         assertEq(fv.vaultFactory, address(0xBEEF));
         assertEq(fv.vaultData.length, 64);

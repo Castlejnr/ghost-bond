@@ -767,22 +767,38 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         (p.extensionID, p.extensionData) = LaunchExtensionHelper.encodeCreator(creator);
     }
 
-    /// @dev All tax goes to the Ghost Dividends vault (private holder dividends). Without a vault
-    ///      factory configured (local tests), it is burned instead.
+    /// @notice Tax split: 70% to the Ghost Dividends vault (private dividends for shielded notes),
+    ///         30% to Flap's own holder dividends (paid in BNB to every holder automatically).
+    uint16 public constant VAULT_TAX_BPS = 7_000;
+    uint16 public constant DIVIDEND_TAX_BPS = 3_000;
+    /// @notice Flap dividends count balances of at least 0.01% of supply (Flap allows 0.001%–0.1%).
+    uint256 public constant DIVIDEND_MIN_BALANCE = TOTAL_SUPPLY / 10_000;
+
+    /// @dev VAULT slot first, then Flap's DIVIDEND slot in the quote token (BNB). The portal excludes
+    ///      the vault from Flap dividends, so shielded tokens earn the private 70% and unshielded
+    ///      tokens earn the public 30%. Without a vault factory configured (local tests), all tax is burned.
     function _feeConfigs() private view returns (IPortalTypes.FeeConfig[] memory fees) {
         address gv = _cfg().ghostVaultFactory();
-        fees = new IPortalTypes.FeeConfig[](1);
         if (gv == address(0)) {
+            fees = new IPortalTypes.FeeConfig[](1);
             fees[0] = IPortalTypes.FeeConfig({feeType: IPortalTypes.FeeSlotType.DEFLATION, bps: 10_000, configData: ""});
-        } else {
-            fees[0] = IPortalTypes.FeeConfig({
-                feeType: IPortalTypes.FeeSlotType.VAULT,
-                bps: 10_000,
-                configData: abi.encode(
-                    IPortalTypes.FeeConfigVault({vaultFactory: gv, vaultData: abi.encode(noteSize, epochLength)})
-                )
-            });
+            return fees;
         }
+        fees = new IPortalTypes.FeeConfig[](2);
+        fees[0] = IPortalTypes.FeeConfig({
+            feeType: IPortalTypes.FeeSlotType.VAULT,
+            bps: VAULT_TAX_BPS,
+            configData: abi.encode(
+                IPortalTypes.FeeConfigVault({vaultFactory: gv, vaultData: abi.encode(noteSize, epochLength)})
+            )
+        });
+        fees[1] = IPortalTypes.FeeConfig({
+            feeType: IPortalTypes.FeeSlotType.DIVIDEND,
+            bps: DIVIDEND_TAX_BPS,
+            configData: abi.encode(
+                IPortalTypes.FeeConfigDividend({dividendToken: address(0), minimumShareBalance: DIVIDEND_MIN_BALANCE})
+            )
+        });
     }
 
     function _sendBnb(address to, uint256 amount) private {

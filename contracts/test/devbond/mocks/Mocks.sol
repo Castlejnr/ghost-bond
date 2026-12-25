@@ -48,6 +48,10 @@ contract MockPortal {
     uint256 public lastFeeBps;
     uint8 public lastFeeType;
     bytes public lastFeeConfig;
+    uint256 public lastFeeCount;
+    uint8 public lastFee2Type;
+    uint256 public lastFee2Bps;
+    bytes public lastFee2Config;
 
     function lockSalt(bytes32 salt, uint8) external payable {
         require(msg.value == SALT_LOCK_FEE, "fee");
@@ -76,6 +80,12 @@ contract MockPortal {
         lastFeeBps = p.feeConfigs[0].bps;
         lastFeeType = uint8(p.feeConfigs[0].feeType);
         lastFeeConfig = p.feeConfigs[0].configData;
+        lastFeeCount = p.feeConfigs.length;
+        if (p.feeConfigs.length > 1) {
+            lastFee2Type = uint8(p.feeConfigs[1].feeType);
+            lastFee2Bps = p.feeConfigs[1].bps;
+            lastFee2Config = p.feeConfigs[1].configData;
+        }
         launched[msg.sender] = true;
         MockToken t = new MockToken(p.name, p.symbol, p.totalSupply, address(this));
         token = address(t);
