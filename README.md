@@ -37,13 +37,15 @@ Actions → **Deploy to BNB testnet** → Run workflow. Needs the `DEPLOYER_KEY`
 
 | Contract | Address |
 |---|---|
-| GhostDividendsPoolFactory (pl-v1), Flap Trigger wired | `0xe560f17C56b3058c79CF0F1CEFd8918e22330e8d` |
-| Vault beacon | `0xA20ACd2159d87ad9cF7E91927A4CdFDdceDB1B63` |
-| Vault implementation | `0xd14e5650191d10e168Bbc01d9Eaaf40c5B96C9eC` |
+| GhostDividendsPoolFactory (pl-v1), Flap Trigger wired | `0x7BC1c9FB466CcbAf60846f8947071Ad3fB07F1e1` |
+| Vault beacon | `0x610A0bc384971FB879D03429e6c026Ca4c7275a7` |
+| Vault implementation | `0xbfd78dC228A20F2fBA05D1aDBB8509F4504166Ae` |
 | Flap Trigger service | `0x560E9830926C9e0EB98a59c6b9902383Fc0D9Eb2` |
 | Claim relayer | `https://ghostbond.vercel.app` (wallet `0xAd61041024cd2Cc9eaDBFc4f06B571B7d3A2af6d`) |
 
-The vault factory hands every new vault Flap's Trigger, so each dividend round schedules the next close by itself. `closeEpoch()` stays open to anyone as a fallback.
+The vault factory hands every new vault Flap's Trigger. Each close holds back the Trigger fee before splitting the round, so every round schedules the next close by itself. `closeEpoch()` stays open to anyone as a fallback, and the claim relayer calls it for overdue rounds that hold automatic claims.
+
+Retired: `0xe560f17C56b3058c79CF0F1CEFd8918e22330e8d` (Trigger wired, but a round that paid out its whole pool left no fee for the next close; seen on testnet Dec 24, fixed in this factory).
 
 Earlier deployment, used for the demo run below (no Trigger): factory `0xF56aA4fe4EabC09136D9539253F6171D48538Aac`, demo vault `0x0f9a86C4Da1f22216F466B39ee0728Fa0a33CD36` on a stand-in ERC20 `0x16286923B7761ac249A654f4E16dcCc391D820F1`.
 
