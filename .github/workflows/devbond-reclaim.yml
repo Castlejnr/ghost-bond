@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "probe, providers (legacy configs; handle = comma-separated ids), or builder (Builder auth metadata + x.com catalog; handle = search term)"
+        description: "probe, providers (legacy configs; handle = comma-separated ids), builder (x.com catalog; handle = search term), or version (handle = id@x.y.z,... full Builder version JSON)"
         required: true
         default: probe
       handle:
@@ -85,6 +85,18 @@ jobs:
               done
               CUR=$(cat cur.txt); [ -z "$CUR" ] && break
             done
+          done
+      - name: Builder provider versions
+        if: inputs.mode == 'version'
+        working-directory: .
+        env:
+          IDS: ${{ inputs.handle }}
+        run: |
+          for iv in ${IDS//,/ }; do
+            id=${iv%@*}; v=${iv#*@}
+            echo "== $id $v"
+            curl -s -m 30 -H 'accept: application/json' "https://build.reclaimprotocol.org/providers/$id/versions/$v" | python3 -c 'import sys,json; print(json.dumps(json.load(sys.stdin), indent=1))' | head -c 30000
+            echo
           done
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
