@@ -35,4 +35,5 @@ The payout wallet and fee are inside the signed claim, so the relayer can only s
 ## Test details
 
 - The Vault's demo run on testnet (earlier factory, no Trigger) is recorded in the repository README.
-- A full Pool Launch through the Launcher needs a raise above 2 tBNB on the live Portal, which is more than our testnet wallet holds.
+- A full Pool Launch through these two factories runs end to end on a fork of the live BNB Testnet Portal (`test_dryRun_realLaunchInOneGo`): the Launcher is created with the bond proof, the raise fills, the token launches with Ghost Dividends in the VAULT slot and Flap's dividends beside it, tax reaches the vault, a round pays and a private claim pays a fresh wallet. The only steps stood in for are switching the Launcher factory on, which is yours, and the dev's real bond proof.
+- The Launcher factory needs switching on (`setLauncherFactoryMultiplier`) before the real launch. The raise is 2.52 tBNB, just above the Portal's 2.5 tBNB floor for a 50% pool share.
