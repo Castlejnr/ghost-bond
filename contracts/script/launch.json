@@ -1,0 +1,15 @@
+{
+  "name": "Ghost Bond",
+  "symbol": "GHOST",
+  "meta": "bafkreig4y5nwb4izyilbbmiydumvkld446d4k7j4ohg3x3q2lfel3fo4yq",
+  "targetRaise": "2520000000000000000",
+  "saleDuration": 86400,
+  "bondBps": 1000,
+  "lockDuration": 2592000,
+  "slashBps": 3000,
+  "noteSize": "1000000000000000000000",
+  "epochLength": 600,
+  "voucherRewardBps": 1000,
+  "revealOnBreak": false,
+  "stake": "10000000000000000"
+}
