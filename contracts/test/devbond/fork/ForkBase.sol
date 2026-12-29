@@ -175,7 +175,7 @@ abstract contract DevBondForkBase is Test {
         path[0] = wbnb;
         path[1] = token;
         IRouterLike(v2Router).swapExactETHForTokensSupportingFeeOnTransferTokens{value: bnb}(
-            0, path, trader, block.timestamp + 600
+            0, path, trader, type(uint256).max
         );
     }
 
@@ -185,7 +185,7 @@ abstract contract DevBondForkBase is Test {
         path[0] = token;
         path[1] = wbnb;
         IRouterLike(v2Router)
-            .swapExactTokensForETHSupportingFeeOnTransferTokens(amount, 0, path, trader, block.timestamp + 600);
+            .swapExactTokensForETHSupportingFeeOnTransferTokens(amount, 0, path, trader, type(uint256).max);
     }
 
     function _taxLiquidated(address proc) internal view returns (bool) {
@@ -196,7 +196,7 @@ abstract contract DevBondForkBase is Test {
 
     /// @dev Trade until the token's tax has been liquidated into its processor, then dispatch it to the fee slots.
     function _generateTaxAndDispatch(address token) internal {
-        vm.warp(block.timestamp + 601); // past the anti-farmer / sniper window
+        vm.warp(vm.getBlockTimestamp() + 601); // past the anti-farmer / sniper window (via-IR can reuse a stale block.timestamp)
         address proc = ITaxTokenLike(token).taxProcessor();
         vm.startPrank(trader);
         _buy(token, 40 ether);
