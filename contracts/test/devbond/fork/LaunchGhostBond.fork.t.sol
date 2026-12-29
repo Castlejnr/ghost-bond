@@ -70,7 +70,7 @@ contract LaunchGhostBondDryRun is DevBondForkBase {
 
         GhostDividendsCore v = GhostDividendsCore(payable(r.vault));
         // A holder buys and shields two notes in round 1 (after the launch's anti-sniper window, as a real buyer would).
-        vm.warp(block.timestamp + 601);
+        vm.warp(vm.getBlockTimestamp() + 601);
         vm.roll(block.number + 20);
         vm.startPrank(trader);
         _buy(r.token, 1 ether);
@@ -78,7 +78,7 @@ contract LaunchGhostBondDryRun is DevBondForkBase {
         v.shield(_pubkeys(v, 0, 2));
         vm.stopPrank();
         uint256 e1 = v.currentEpoch();
-        vm.warp(block.timestamp + v.epochLength() + 1);
+        vm.warp(vm.getBlockTimestamp() + v.epochLength() + 1);
         v.closeEpoch(); // closes the round the notes were shielded in
 
         // Round 2: trading tax flows in (70% to this vault, 30% to Flap's dividends).
@@ -86,7 +86,7 @@ contract LaunchGhostBondDryRun is DevBondForkBase {
         _generateTaxAndDispatch(r.token);
         assertGt(address(v).balance, b0, "tax reached the Ghost Dividends vault");
         emit log_named_decimal_uint("tax into the vault in round 2 (tBNB)", address(v).balance - b0, 18);
-        vm.warp(block.timestamp + v.epochLength() + 1);
+        vm.warp(vm.getBlockTimestamp() + v.epochLength() + 1);
         v.closeEpoch();
         uint256 e2 = e1 + 1;
         (, uint256 perNote, uint256 eligible,,,,,) = v.getEpoch(e2);
