@@ -69,7 +69,9 @@ contract LaunchGhostBondDryRun is DevBondForkBase {
         emit log_named_address("vault", r.vault);
 
         GhostDividendsCore v = GhostDividendsCore(payable(r.vault));
-        // A holder buys and shields two notes in round 1.
+        // A holder buys and shields two notes in round 1 (after the launch's anti-sniper window, as a real buyer would).
+        vm.warp(block.timestamp + 601);
+        vm.roll(block.number + 20);
         vm.startPrank(trader);
         _buy(r.token, 1 ether);
         IERC20(r.token).approve(address(v), type(uint256).max);
