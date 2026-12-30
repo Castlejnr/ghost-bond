@@ -82,7 +82,7 @@ const bondConfig: readonly AbiParameter[] = [{
     { name: "noteSize", type: "uint256" }, { name: "epochLength", type: "uint256" },
     { name: "commitment", type: "uint256" }, { name: "xIdMax", type: "uint256" }, { name: "repId", type: "uint256" },
     { name: "ethosMinScore", type: "uint16" }, { name: "ethosTimestamp", type: "uint64" },
-    { name: "voucherRewardBps", type: "uint16" }, { name: "xSource", type: "uint8" }, { name: "xTimestamp", type: "uint64" },
+    { name: "voucherRewardBps", type: "uint16" }, { name: "vaultTaxBps", type: "uint16" }, { name: "xSource", type: "uint8" }, { name: "xTimestamp", type: "uint64" },
     { name: "minFollowers", type: "uint32" }, { name: "minPosts", type: "uint32" },
     { name: "revealOnBreak", type: "bool" },
     { name: "burnedRoot", type: "uint256" }, { name: "proof", type: "bytes" },
@@ -366,7 +366,7 @@ function parseBond(text: string): Bond | null {
 
 const initialForm = {
   name: "", symbol: "", meta: "", target: "3", saleHours: "48", bondPct: "10", lockDays: "30", slashPct: "30",
-  stake: "0.1", noteSize: "1000", epochHours: "24", rewardPct: "10", reveal: "no", bond: "",
+  stake: "0.1", noteSize: "1000", epochHours: "24", rewardPct: "10", privatePct: "70", reveal: "no", bond: "",
 };
 type Form = typeof initialForm;
 
@@ -376,14 +376,15 @@ function draftOf(form: Form) {
   const saleHours = parseWhole(form.saleHours, 1, 720), bondPct = parseWhole(form.bondPct, 1, 20);
   const lockDays = parseWhole(form.lockDays, 1, 730), slashPct = parseWhole(form.slashPct, 0, 50);
   const epochHours = parseWhole(form.epochHours, 1, 720), rewardPct = parseWhole(form.rewardPct, 0, 30);
+  const privatePct = parseWhole(form.privatePct, 30, 100);
   const bond = parseBond(form.bond);
   if (!name || name.length > 64 || !symbol || symbol.length > 16 || targetRaise === null || targetRaise < 10n ** 16n
     || stake === null || noteSize === null || noteSize === 0n || saleHours === null || bondPct === null
-    || lockDays === null || slashPct === null || epochHours === null || rewardPct === null || !bond) return null;
+    || lockDays === null || slashPct === null || epochHours === null || rewardPct === null || privatePct === null || !bond) return null;
   return {
     name, symbol, meta: form.meta.trim(), targetRaise, stake, noteSize, bond,
     saleDuration: BigInt(saleHours * 3600), bondBps: bondPct * 100, lockDuration: BigInt(lockDays * 86400),
-    slashBps: slashPct * 100, epochLength: BigInt(epochHours * 3600), voucherRewardBps: rewardPct * 100,
+    slashBps: slashPct * 100, epochLength: BigInt(epochHours * 3600), voucherRewardBps: rewardPct * 100, vaultTaxBps: privatePct * 100,
     revealOnBreak: form.reveal === "yes",
   };
 }
@@ -434,7 +435,7 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
         noteSize: draft.noteSize, epochLength: draft.epochLength, commitment: BigInt(draft.bond.commitment),
         xIdMax: BigInt(draft.bond.xIdMax), repId: BigInt(draft.bond.repId),
         ethosMinScore: draft.bond.ethosMinScore, ethosTimestamp: BigInt(draft.bond.ethosTimestamp),
-        voucherRewardBps: draft.voucherRewardBps, xSource: draft.bond.xSource, xTimestamp: BigInt(draft.bond.xTimestamp),
+        voucherRewardBps: draft.voucherRewardBps, vaultTaxBps: draft.vaultTaxBps, xSource: draft.bond.xSource, xTimestamp: BigInt(draft.bond.xTimestamp),
         minFollowers: draft.bond.minFollowers, minPosts: draft.bond.minPosts,
         revealOnBreak: draft.revealOnBreak,
         burnedRoot: BigInt(draft.bond.burnedRoot), proof: draft.bond.proof,
@@ -530,8 +531,11 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
             <div style={{ ...columns, marginBlockStart: 10 }}>
               <Field label={m.noteSize}><input value={f.noteSize} inputMode="decimal" style={input} onChange={e => update("noteSize", e.target.value)} /></Field>
               <Field label={m.epochHours}><input value={f.epochHours} inputMode="numeric" style={input} onChange={e => update("epochHours", e.target.value)} /></Field>
+              <Field label={m.privatePct} hint={m.privatePctHint}><input value={f.privatePct} inputMode="numeric" style={input} onChange={e => update("privatePct", e.target.value)} /></Field>
             </div>
-            <p style={{ ...muted, marginBlockStart: 8 }}>{m.vaultHint}</p>
+            <p style={{ ...muted, marginBlockStart: 8 }}>{draft
+              ? (draft.vaultTaxBps === 10_000 ? m.vaultHintAll : m.vaultHint.replace("{private}", String(draft.vaultTaxBps / 100)).replace("{public}", String(100 - draft.vaultTaxBps / 100)))
+              : m.vaultHint.replace("{private}", "70").replace("{public}", "30")}</p>
           </details>
         </fieldset>
 

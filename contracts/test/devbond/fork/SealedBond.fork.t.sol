@@ -112,6 +112,7 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
         c.xIdMax = xIdMax;
         c.repId = repId;
         c.voucherRewardBps = 1000;
+        c.vaultTaxBps = 7000;
         c.burnedRoot = burnList.root();
         c.proof = "ok";
     }
@@ -227,6 +228,36 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
     }
 
     /// @notice Smallest raise the live Portal accepts for this supply split, to size the testnet demo.
+    /// @notice The dev's tax split on the live Portal: 100% private (no Flap dividend slot) launches and the tax
+    ///         reaches the Ghost vault; 40/60 launches with both slots.
+    function test_fork_devChoosesTaxSplit_allPrivate() public {
+        GhostDividendsPoolFactory ghost = new GhostDividendsPoolFactory(address(0));
+        _setUpBond(false, address(ghost));
+        BondConfig memory c = _config("sealed-all-private", 10 ether);
+        c.vaultTaxBps = 10_000;
+        SealedBondLauncher l = _create(c, 0.1 ether);
+        _fill(l, 10 ether);
+        (address vault,) = portal.getLaunchVault(l.token());
+        uint256 v0 = vault.balance;
+        _generateTaxAndDispatch(l.token());
+        assertGt(vault.balance, v0, "all-private: tax reached the Ghost vault");
+        assertEq(l.dividendTaxBps(), 0);
+    }
+
+    function test_fork_devChoosesTaxSplit_fortySixty() public {
+        GhostDividendsPoolFactory ghost = new GhostDividendsPoolFactory(address(0));
+        _setUpBond(false, address(ghost));
+        BondConfig memory c2 = _config("sealed-forty-private", 10 ether);
+        c2.vaultTaxBps = 4000;
+        SealedBondLauncher l2 = _create(c2, 0.1 ether);
+        _fill(l2, 10 ether);
+        (address vault2,) = portal.getLaunchVault(l2.token());
+        uint256 w0 = vault2.balance;
+        _generateTaxAndDispatch(l2.token());
+        assertGt(vault2.balance, w0, "40% private: tax reached the Ghost vault");
+        assertEq(l2.dividendTaxBps(), 6000);
+    }
+
     function test_fork_minimumRaise() public {
         _setUpBond(false);
         uint256[7] memory targets = [uint256(1 ether), 1.25 ether, 1.5 ether, 1.75 ether, 2 ether, 2.5 ether, 3 ether];

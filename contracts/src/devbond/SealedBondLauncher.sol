@@ -42,6 +42,9 @@ string constant BOND_SUMMARY_EN =
 /// @param ethosTimestamp Time (ms) of that Reclaim attestation; must be under 30 days old at creation.
 /// @param voucherRewardBps Share of the dev's bonded tokens paid to vouchers, pro rata, when the bond is kept
 ///                     (0 .. 3000). Nothing is paid if nobody vouched.
+/// @param vaultTaxBps  The dev's choice of tax split: this share of the trading tax goes to the Ghost Dividends
+///                     vault (private claims for shielded notes), the rest to Flap's own holder dividends in BNB.
+///                     3000 .. 10000 (30% .. 100%); at 10000 the token has no Flap dividend slot.
 /// @param xSource      How the X account was proved: 0 = Flap X Verifier attestation of the dev's 8-word code
 ///                     post; 1 = no post: a Reclaim zkTLS attestation of X's own API for the signed-in session.
 /// @param xTimestamp   xSource 1 only: time (ms) of that Reclaim attestation, under 30 days old at creation.
@@ -74,6 +77,7 @@ struct BondConfig {
     uint16 ethosMinScore;
     uint64 ethosTimestamp;
     uint16 voucherRewardBps;
+    uint16 vaultTaxBps;
     uint8 xSource;
     uint64 xTimestamp;
     uint32 minFollowers;
@@ -185,6 +189,8 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     /// @notice Ethos score the dev proved, as a floor (0 = no Ethos claim).
     uint16 public ethosMinScore;
     uint16 public voucherRewardBps;
+    /// @notice Share of the trading tax the dev chose to send to the Ghost Dividends vault; the rest goes to Flap's dividends.
+    uint16 public vaultTaxBps;
     /// @notice 0 = bonded through a code post and Flap's X Verifier, 1 = no post (Reclaim X session).
     uint8 public xSource;
     /// @notice True if the dev chose to have an early exit name the X account on-chain.
@@ -305,6 +311,8 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         ethosMinScore = c.ethosMinScore;
         if (c.voucherRewardBps > 3000) revert InvalidConfig();
         voucherRewardBps = c.voucherRewardBps;
+        if (c.vaultTaxBps < MIN_VAULT_TAX_BPS || c.vaultTaxBps > 10_000) revert InvalidConfig();
+        vaultTaxBps = c.vaultTaxBps;
         commitment = c.commitment;
         xIdMax = c.xIdMax;
         repId = c.repId;
@@ -767,16 +775,22 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         (p.extensionID, p.extensionData) = LaunchExtensionHelper.encodeCreator(creator);
     }
 
-    /// @notice Tax split: 70% to the Ghost Dividends vault (private dividends for shielded notes),
-    ///         30% to Flap's own holder dividends (paid in BNB to every holder automatically).
-    uint16 public constant VAULT_TAX_BPS = 7_000;
-    uint16 public constant DIVIDEND_TAX_BPS = 3_000;
+    /// @notice Lowest share of the tax a dev can send to the Ghost Dividends vault (30%). The dev picks the
+    ///         split at launch (`vaultTaxBps`); the rest goes to Flap's own holder dividends, paid in BNB.
+    uint16 public constant MIN_VAULT_TAX_BPS = 3_000;
+
+    /// @notice Share of the tax that goes to Flap's own holder dividends (10000 - vaultTaxBps).
+    function dividendTaxBps() public view returns (uint16) {
+        return 10_000 - vaultTaxBps;
+    }
+
     /// @notice Flap dividends count balances of at least 0.01% of supply (Flap allows 0.001%–0.1%).
     uint256 public constant DIVIDEND_MIN_BALANCE = TOTAL_SUPPLY / 10_000;
 
     /// @dev VAULT slot first, then Flap's DIVIDEND slot in the quote token (BNB). The portal excludes
-    ///      the vault from Flap dividends, so shielded tokens earn the private 70% and unshielded
-    ///      tokens earn the public 30%. Without a vault factory configured (local tests), all tax is burned.
+    ///      the vault from Flap dividends, so shielded tokens earn the private share and unshielded
+    ///      tokens earn the public one. At vaultTaxBps 10000 there is no DIVIDEND slot. Without a vault
+    ///      factory configured (local tests), all tax is burned.
     function _feeConfigs() private view returns (IPortalTypes.FeeConfig[] memory fees) {
         address gv = _cfg().ghostVaultFactory();
         if (gv == address(0)) {
@@ -784,17 +798,19 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
             fees[0] = IPortalTypes.FeeConfig({feeType: IPortalTypes.FeeSlotType.DEFLATION, bps: 10_000, configData: ""});
             return fees;
         }
-        fees = new IPortalTypes.FeeConfig[](2);
+        uint16 pub = dividendTaxBps();
+        fees = new IPortalTypes.FeeConfig[](pub == 0 ? 1 : 2);
         fees[0] = IPortalTypes.FeeConfig({
             feeType: IPortalTypes.FeeSlotType.VAULT,
-            bps: VAULT_TAX_BPS,
+            bps: vaultTaxBps,
             configData: abi.encode(
                 IPortalTypes.FeeConfigVault({vaultFactory: gv, vaultData: abi.encode(noteSize, epochLength)})
             )
         });
+        if (pub == 0) return fees;
         fees[1] = IPortalTypes.FeeConfig({
             feeType: IPortalTypes.FeeSlotType.DIVIDEND,
-            bps: DIVIDEND_TAX_BPS,
+            bps: pub,
             configData: abi.encode(
                 IPortalTypes.FeeConfigDividend({dividendToken: address(0), minimumShareBalance: DIVIDEND_MIN_BALANCE})
             )

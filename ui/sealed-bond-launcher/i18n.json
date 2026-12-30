@@ -29,7 +29,7 @@
     "vaultSection": "Ghost Dividends vault",
     "noteSize": "Tokens per note",
     "epochHours": "Epoch (hours)",
-    "vaultHint": "Trading tax goes to holders as BNB dividends: 70% private through Ghost Dividends, 30% through Flap's own holder dividends.",
+    "vaultHint": "Trading tax goes to holders as BNB dividends: {private}% private through Ghost Dividends, {public}% through Flap's own holder dividends.",
     "token": "Token",
     "ifBroken": "If the dev breaks the bond",
     "toBackers": "to backers",
@@ -204,7 +204,10 @@
     "breakSealed": "The record shows Broken. The account isn't named, so it starts over at New.",
     "breakKept": "If the dev waits until {date}, anyone can settle it: the dev gets the tokens and stake back, and vouchers get their BNB back plus their reward.",
     "breakLimit": "It can't see tokens the dev buys or sells from other wallets.",
-    "breakUnlockLater": "the unlock date (set when the raise fills)"
+    "breakUnlockLater": "the unlock date (set when the raise fills)",
+    "vaultHintAll": "Trading tax goes to holders as BNB dividends: all of it private through Ghost Dividends.",
+    "privatePct": "Private share of the tax (%)",
+    "privatePctHint": "30 to 100. This share goes to Ghost Dividends for private claims; the rest goes to Flap's own holder dividends."
   },
   "zh": {
     "network": "BSC 测试网",
@@ -236,7 +239,7 @@
     "vaultSection": "Ghost Dividends 金库",
     "noteSize": "每张票据的代币数",
     "epochHours": "周期（小时）",
-    "vaultHint": "交易税以 BNB 分红发给持有者：70% 通过 Ghost Dividends 私密发放，30% 通过 Flap 自带的持有者分红发放。",
+    "vaultHint": "交易税以 BNB 分红发给持有者：{private}% 通过 Ghost Dividends 私密发放，{public}% 通过 Flap 自带的持有者分红发放。",
     "token": "代币",
     "ifBroken": "开发者违约时",
     "toBackers": "给出资者",
@@ -411,7 +414,10 @@
     "breakSealed": "履历标为违约。账号不会被公开，因此从新手重新开始。",
     "breakKept": "如果开发者等到 {date}，任何人都可以结算：开发者取回代币和押金，担保人取回 BNB 并获得奖励。",
     "breakLimit": "合约看不到开发者用其他钱包买卖的代币。",
-    "breakUnlockLater": "解锁日期（募资完成时确定）"
+    "breakUnlockLater": "解锁日期（募资完成时确定）",
+    "vaultHintAll": "交易税以 BNB 分红发给持有者：全部通过 Ghost Dividends 私密发放。",
+    "privatePct": "私密分红占税收比例（%）",
+    "privatePctHint": "30 到 100。这部分进入 Ghost Dividends 供私密领取，其余进入 Flap 自带的持有者分红。"
   },
   "ko": {
     "network": "BSC 테스트넷",
@@ -443,7 +449,7 @@
     "vaultSection": "Ghost Dividends 볼트",
     "noteSize": "노트당 토큰",
     "epochHours": "에포크 (시간)",
-    "vaultHint": "모든 거래세는 비공개 BNB 배당으로 보유자에게 갑니다.",
+    "vaultHint": "거래세는 BNB 배당으로 보유자에게 갑니다: {private}%는 Ghost Dividends로 비공개, {public}%는 Flap 자체 보유자 배당으로.",
     "token": "토큰",
     "ifBroken": "개발자가 담보를 어기면",
     "toBackers": "후원자에게",
@@ -618,6 +624,9 @@
     "breakSealed": "이력에 위반이 표시됩니다. 계정은 공개되지 않으므로 신규부터 다시 시작합니다.",
     "breakKept": "개발자가 {date}까지 기다리면 누구나 정산할 수 있습니다: 개발자는 토큰과 보증금을 돌려받고, 보증인은 BNB와 보상을 받습니다.",
     "breakLimit": "개발자가 다른 지갑으로 사고파는 토큰은 볼 수 없습니다.",
-    "breakUnlockLater": "잠금 해제일(모금이 차면 정해짐)"
+    "breakUnlockLater": "잠금 해제일(모금이 차면 정해짐)",
+    "vaultHintAll": "거래세는 BNB 배당으로 보유자에게 갑니다: 전부 Ghost Dividends로 비공개.",
+    "privatePct": "세금 중 비공개 몫 (%)",
+    "privatePctHint": "30~100. 이 몫은 비공개 청구용 Ghost Dividends로, 나머지는 Flap 자체 보유자 배당으로 갑니다."
   }
 }

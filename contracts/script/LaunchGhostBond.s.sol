@@ -76,6 +76,7 @@ contract LaunchGhostBond is Script {
         c.noteSize = launch.readUint(".noteSize");
         c.epochLength = launch.readUint(".epochLength");
         c.voucherRewardBps = uint16(launch.readUint(".voucherRewardBps"));
+        c.vaultTaxBps = uint16(launch.readUint(".vaultTaxBps"));
         c.revealOnBreak = launch.readBool(".revealOnBreak");
         c.commitment = bond.readUint(".commitment");
         c.xIdMax = bond.readUint(".xIdMax");

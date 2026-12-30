@@ -121,6 +121,7 @@ contract SealedBondLauncherTest is Test {
         c.epochLength = 1 days;
         c.commitment = 0; // filled by _cfgBond
         c.voucherRewardBps = 1000; // 10% of the dev's bond to vouchers if kept
+        c.vaultTaxBps = 7000; // the dev's split: 70% private vault, 30% Flap dividends
         c.proof = "ok";
     }
 
@@ -131,9 +132,11 @@ contract SealedBondLauncherTest is Test {
         c.repId = repId;
         c.burnedRoot = burnList.root();
         c.revealOnBreak = revealNext;
+        if (taxNext != 0) c.vaultTaxBps = taxNext;
     }
 
     bool revealNext;
+    uint16 taxNext;
 
     function _tag(uint128 xId) internal pure returns (uint128) {
         return uint128(uint256(keccak256(abi.encodePacked(xId, bytes1(0xb0)))) >> 136);
@@ -294,6 +297,42 @@ contract SealedBondLauncherTest is Test {
     }
 
     // ── launch ──────────────────────────────────────────────────────────────
+
+    function test_launch_devChoosesTaxSplit() public {
+        // 40% private vault, 60% Flap dividends
+        taxNext = 4000;
+        SealedBondLauncher l = _launched(1 ether);
+        assertEq(l.vaultTaxBps(), 4000);
+        assertEq(l.dividendTaxBps(), 6000);
+        assertEq(portal.lastFeeCount(), 2);
+        assertEq(portal.lastFeeType(), uint8(IPortalTypes.FeeSlotType.VAULT));
+        assertEq(portal.lastFeeBps(), 4000);
+        assertEq(portal.lastFee2Type(), uint8(IPortalTypes.FeeSlotType.DIVIDEND));
+        assertEq(portal.lastFee2Bps(), 6000);
+    }
+
+    function test_launch_allTaxToThePrivateVault() public {
+        // 100% private: no Flap dividend slot at all
+        taxNext = 10_000;
+        SealedBondLauncher l = _launched(1 ether);
+        assertEq(l.dividendTaxBps(), 0);
+        assertEq(portal.lastFeeCount(), 1);
+        assertEq(portal.lastFeeType(), uint8(IPortalTypes.FeeSlotType.VAULT));
+        assertEq(portal.lastFeeBps(), 10_000);
+    }
+
+    function test_create_taxSplitLimits() public {
+        uint256 fee = factory.quoteCreationFee();
+        BondConfig memory c = _cfgBond(keccak256("s9"));
+        vm.startPrank(creator);
+        c.vaultTaxBps = 2999;
+        vm.expectRevert(abi.encodeWithSelector(SealedBondLauncherFactory.OutOfRange.selector, "vaultTaxBps"));
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        c.vaultTaxBps = 10_001;
+        vm.expectRevert(abi.encodeWithSelector(SealedBondLauncherFactory.OutOfRange.selector, "vaultTaxBps"));
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        vm.stopPrank();
+    }
 
     function test_launch_splitsSupplyAndSchedulesTrigger() public {
         SealedBondLauncher l = _launched(1 ether);

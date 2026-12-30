@@ -10,6 +10,7 @@
   "noteSize": "1000000000000000000000",
   "epochLength": 600,
   "voucherRewardBps": 1000,
+  "vaultTaxBps": 7000,
   "revealOnBreak": false,
   "stake": "10000000000000000"
 }
