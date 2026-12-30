@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "probe, providers (legacy configs; handle = comma-separated ids), builder (x.com catalog; handle = search term), version (handle = id@x.y.z,...), or xweb (grep x.com web bundle for GraphQL ops; handle = comma-separated op names)"
+        description: "probe, providers (legacy configs; handle = comma-separated ids), builder (x.com catalog; handle = search term), version (handle = id@x.y.z,...), xweb (grep x.com web bundle; handle = op names), or primus (read-only: BNB ZKID gateway providers, Primus attestors on chain 97 and reachability)"
         required: true
         default: probe
       handle:
@@ -111,6 +111,37 @@ jobs:
           [ -s main.txt ] && curl -s -m 60 -A "$UA" "$(cat main.txt)" -o main.js || touch main.js; wc -c main.js
           for op in ${OPS//,/ }; do echo "== $op"; grep -oE "queryId:\"[^\"]+\",operationName:\"$op\"[^}]{0,1500}" main.js | head -2; done
           echo "== 1.1 endpoints"; grep -oE '"/1\.1/account/[a-z_./]+"|account/(settings|verify_credentials)\.json' main.js | sort | uniq -c | head
+      - name: Primus and BNB ZKID probe (read-only, pays nothing)
+        if: inputs.mode == 'primus'
+        working-directory: .
+        run: |
+          G=https://zk-id.brevis.network
+          for q in "" "?appId=0x36013DD48B0C1FBFE8906C0AF0CE521DDA69186AB6E6B5017DBF9691F9CF8E5C"; do
+            echo "== GET $G/v1/config$q"; curl -s -m 30 "$G/v1/config$q" | head -c 6000; echo
+          done
+          echo "== npm versions"
+          for p in @primuslabs/network-core-sdk @primuslabs/zktls-js-sdk @primuslabs/zktls-core-sdk @primuslabs/bnb-zkid-sdk; do echo "$p $(npm view $p version time.modified 2>/dev/null | tr '\n' ' ')"; done
+          mkdir -p /tmp/pn && cd /tmp/pn && npm init -y >/dev/null && npm i --silent --no-audit --no-fund @primuslabs/network-core-sdk ethers@5.7.2 >/dev/null 2>&1
+          cat > probe.cjs <<'JS'
+          const { ethers } = require("ethers");
+          const c = require("@primuslabs/network-core-sdk/dist/config/constants.js");
+          const nodeAbi = require("@primuslabs/network-core-sdk/dist/config/nodeAbi.json");
+          const abi = (a) => (Array.isArray(a) ? a : a.abi);
+          (async () => {
+            const cfg = c.SUPPORTEDCHAINIDSMAP[97];
+            console.log("chain 97 config:", JSON.stringify(cfg));
+            const p = new ethers.providers.JsonRpcProvider("https://bsc-testnet-dataseed.bnbchain.org");
+            const node = new ethers.Contract(cfg.nodeContractAddress, abi(nodeAbi), p);
+            for (let i = 0; i < 8; i++) {
+              try { const a = await node.nodeAttestors(i); const info = await node.getNodeInfo(a); console.log("attestor", i, a, JSON.stringify(info)); } catch { break; }
+            }
+          })().catch((e) => console.log("probe failed:", e.message));
+          JS
+          node probe.cjs | tee attestors.txt
+          for h in $(grep -oE '[a-z0-9.-]+\.(phala\.network|primuslabs\.xyz|padolabs\.org)(:[0-9]+)?' attestors.txt | sort -u); do
+            host=${h%%:*}; port=${h##*:}; [ "$port" = "$host" ] && port=443
+            echo "== $host:$port"; curl -sS -m 15 -o /dev/null -w "https %{http_code}\n" "https://$host:$port/" || true
+          done
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
