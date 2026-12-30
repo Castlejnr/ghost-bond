@@ -2,21 +2,21 @@
 
 The launch side of Ghost Bond: a Flap **Pool Launch Launcher** where the dev stakes a real X account on their own launch, without showing which account it is.
 
-**Ghost Bond is a Flap launch where holders get paid without being tracked, and the dev backs their honesty with real money without revealing who they are.**
+**Ghost Bond: public money, private claim.** Every fee and every bond sits in public contracts anyone can check. Holders claim to a fresh wallet without showing which note is theirs, and the dev puts real BNB behind the launch, tied to an X account they prove without naming it.
 
 ## In plain words
 
 - **Backers** buy into the raise knowing a real, aged X account stands behind the dev. If the dev pulls their tokens out early, backers get part of the dev's tokens.
 - **Holders** get the dev's BNB stake and every vouch if the bond breaks, paid like tax through the Ghost Dividends vault, which they claim privately to any wallet.
 - **Vouchers** are the dev's community: anyone can lock BNB behind a dev they believe in. Keep the bond and vouchers get their BNB back plus a share of the dev's tokens. Break it and their BNB goes to holders. Backers stand behind a dev together, and share in it when the dev delivers.
-- **The dev** stays anonymous, but not unaccountable. Breaking the bond always costs money and marks their sealed record Broken for good. Naming the account on-chain is the dev's choice: devs who put the account itself on the line can reach the top trust level, and a named account can never bond again.
+- **The dev** keeps the account sealed, but stays accountable. Breaking the bond always costs money and marks their sealed record Broken for good. Naming the account on-chain is the dev's choice: devs who put the account itself on the line can reach the top trust level, and a named account can never bond again.
 - **The contract sets every rule.** Trust levels and the burned list come only from bond history on-chain. Nobody keeps a list, judges devs or holds a key.
 
 Flap parts used: Pool Launch Launcher and Vault (pl-v1), the X Verifier, the Trigger service and the Flap UI template, plus Reclaim Protocol zkTLS for the no-post X proof and the Ethos score.
 
 ## The problem
 
-Anonymous devs are the norm on launchpads, and a dev who dumps their allocation loses nothing but the tokens they sold. Doxxing the dev up front fixes that but drives honest builders away.
+Most launchpad devs are strangers to their buyers, and a dev who dumps their allocation loses nothing but the tokens they sold. Doxxing the dev up front fixes that but drives honest builders away.
 
 ## What it does
 
