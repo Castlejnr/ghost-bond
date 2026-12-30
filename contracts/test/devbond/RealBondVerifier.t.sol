@@ -139,6 +139,7 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
         c.saleDuration = 1 days;
         c.bondBps = 1000;
         c.lockDuration = 7 days;
+        c.vaultTaxBps = 7000;
         c.commitment = uint256(j.readBytes32(".commitment"));
         c.xIdMax = vm.parseUint(j.readString(".xIdMax"));
         c.repId = uint256(j.readBytes32(".repId"));
