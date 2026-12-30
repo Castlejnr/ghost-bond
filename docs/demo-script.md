@@ -8,7 +8,7 @@ Record on BNB testnet inside the Flap preview, once the real Pool Launch is live
 |---|---|---|---|
 | 1 | 0:00–0:12 | The Sealed Bond launch page: the BNB stake, the Tier badge and "What breaks this bond" beside it. | "Most launches ask you to trust the dev. On this one the dev has real BNB at stake. Dump the bonded tokens early and the bond is slashed to holders." |
 | 2 | 0:12–0:25 | Title card: "Ghost Bond. Public money, private claim." | "And nobody can block the payouts. The fees go to a public vault anyone can check, anyone can close a round, and nobody has to reveal their bags to get paid." |
-| 3 | 0:25–0:45 | Back on the launch page: **Sealed**, "X account created before …", the bond checks list, a voucher's BNB in the vouch list. | "The dev proves a real, aged X account stands behind this launch, without saying which one. Anyone can vouch BNB behind them. Keep the bond and vouchers share in the dev's tokens. Break it and their BNB goes to holders." |
+| 3 | 0:25–0:45 | Back on the launch page: **Sealed**, "X account created before …", the bond checks list, a voucher's BNB in the vouch list. | "A zero-knowledge circuit proves a real, aged X account stands behind this launch, without saying which one. Anyone can vouch BNB behind them. Keep the bond and vouchers share in the dev's tokens. Break it and their BNB goes to holders." |
 | 4 | 0:45–0:55 | The raise fills; BscScan shows the Pool Launch, with Ghost Dividends in the vault slot and Flap's dividend slot beside it. | "The raise fills and Flap's Pool Launch creates the token. 30% of the tax goes to Flap's normal dividends, 70% to the Ghost Dividends vault." |
 | 5 | 0:55–1:10 | Vault panel, Public vault box: a few trades and "Tax this round" and "Next payout per note" rise. Then make a ghost key, save it, shield 2 notes. | "Public money: everyone sees the tax coming in and what each note gets next. Holders shield their tokens as notes to earn it." |
 | 6 | 1:10–1:25 | The round ends; BscScan shows the close sent by Flap Trigger Service, not by us. Point at the panel's Close round button. | "Automatic by default: Flap's Trigger Service closes every round by itself, with no bot to run. And if it's ever late, anyone can press Close round." |
@@ -25,5 +25,7 @@ Record on BNB testnet inside the Flap preview, once the real Pool Launch is live
 - A broken bond is shown in the tests, not on camera, because the demo bond uses the real account and keeps it.
 
 ## If asked in Q&A
+
+Point to the Evidence section of the write-up: the Dec 24 private claim to a fresh wallet on BNB testnet, the CI runs for the 613-check cross-check and the bond circuit, and the Dec 29 fork rehearsal of the full launch.
 
 The bond can't see a second wallet. Privacy is weak with only a few shielded notes, and the panel says so. Reclaim's attestor sees the matched account values while it checks them, never the cookies. Claims still work from the vault if the relayer is down.
