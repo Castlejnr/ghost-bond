@@ -33,7 +33,7 @@ contract LaunchGhostBondDryRun is DevBondForkBase {
     }
 
     function test_dryRun_realLaunchInOneGo() public {
-        address factory = vm.envOr("LAUNCHER_FACTORY", address(0xbcA6AA777D0F1D124E8Dd74765480f6e0A0B7501));
+        address factory = vm.envOr("LAUNCHER_FACTORY", address(0x98ee617b93044BB65b24d9b793b9086E986E0779));
         SealedBondLauncherFactory f = SealedBondLauncherFactory(factory);
         assertEq(f.ghostVaultFactory(), GHOST_FACTORY, "launcher factory points at the fixed vault factory");
         (bool enabled,) = portal.launcherFactoryMultiplier(factory);

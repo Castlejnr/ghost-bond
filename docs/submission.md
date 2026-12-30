@@ -31,7 +31,7 @@ The dev side is the anti-rug half. Before the raise opens, the dev puts real BNB
 
 ### Two privacy pieces, one Pool Launch
 
-- **Ghost Dividends (the Vault).** 30% of the trading tax goes to Flap's own holder dividends as usual. The other 70% goes to a public vault: the Flap panel shows the tax this round, the next payout per note, all-time totals and a close-round button anyone can press. Holders who shield their tokens collect their share to a fresh wallet with a ring signature, which proves "one of these notes is mine" without saying which. This works for every holder, including people who bought on the market, and a relayer pays the gas, so the new wallet needs no BNB.
+- **Ghost Dividends (the Vault).** The dev picks the tax split at launch: 30% to 100% goes to a public vault, and the rest goes to Flap's own holder dividends as usual (our launch uses 70/30). The vault is public: the Flap panel shows the tax this round, the next payout per note, all-time totals and a close-round button anyone can press. Holders who shield their tokens collect their share to a fresh wallet with a ring signature, which proves "one of these notes is mine" without saying which. This works for every holder, including people who bought on the market, and a relayer pays the gas, so the new wallet needs no BNB.
 - **Sealed Dev Bond (the Launcher).** Before the raise opens, the dev proves with zero knowledge that a real, aged X account stands behind the launch, and locks BNB and their tokens behind it. Pulling out early costs them money and marks the record Broken, paid to backers and holders. Naming the account is the dev's own choice, never a committee's. The proof is a Noir circuit (UltraHonk), fully built and tested: CI compiles it with tamper checks, makes a real proof, makes the same proof in the browser, and checks it with the generated Solidity verifier. The account behind it is attested by Flap's X Verifier from one unlabelled 8-word post, or, on the newer no-post path, by a Reclaim zkTLS claim of the dev's signed-in X session.
 
 Flap bonus items covered: **private Vault claims** (Ghost Dividends) and a **hidden developer identity** (the sealed bond).
@@ -49,7 +49,7 @@ Flap bonus items covered: **private Vault claims** (Ghost Dividends) and a **hid
 Both pieces are Flap building blocks that any other Flap launch or Flap App can plug in, the way an app store lets anyone build on the same parts:
 
 - **Any Flap token** can pick the Ghost Dividends vault factory (`0x8EbB71F1c26c46B1C37e5BD035A8149F8cba9b45`) as its tax vault with two settings, note size and round length, and gets the Flap panel as it is.
-- **Any Pool Launch** can use the Sealed Dev Bond launcher factory (`0xbcA6AA777D0F1D124E8Dd74765480f6e0A0B7501`) through Flap's Portal, once Flap switches it on. `contracts/script/LaunchGhostBond.s.sol` shows the whole call.
+- **Any Pool Launch** can use the Sealed Dev Bond launcher factory (`0x98ee617b93044BB65b24d9b793b9086E986E0779`) through Flap's Portal, once Flap switches it on. `contracts/script/LaunchGhostBond.s.sol` shows the whole call.
 - **Any Flap App or wallet** can add private claims with `sdk/ghostRing.ts`: plain TypeScript on viem that makes note keys and signs and checks claims. The claim relayer takes a signed claim for any Ghost Dividends vault, and the vault's public reads (`vaultStatus`, `getEpoch`, `totalReceived`, `totalClaimed`) let any app show the public money side.
 - **Any app** can read a dev's bond record and tier from the launcher (`reputation`, `bondTier`), so the same evidence follows a dev from launch to launch.
 
@@ -61,7 +61,7 @@ Pool Launch Launcher and Vault (pl-v1), Flap's DIVIDEND fee slot, Flap Trigger S
 
 | | Address |
 |---|---|
-| Launcher factory (Sealed Dev Bond) | `0xbcA6AA777D0F1D124E8Dd74765480f6e0A0B7501` |
+| Launcher factory (Sealed Dev Bond) | `0x98ee617b93044BB65b24d9b793b9086E986E0779` |
 | Vault factory (Ghost Dividends) | `0x8EbB71F1c26c46B1C37e5BD035A8149F8cba9b45` |
 | Launched token and its vault | [filled in by the real launch] |
 
@@ -69,11 +69,11 @@ Pool Launch Launcher and Vault (pl-v1), Flap's DIVIDEND fee slot, Flap Trigger S
 
 - The Sealed Dev Bond's Noir circuit is fully built and tested: every CI run compiles it with tamper checks, makes a real UltraHonk proof, makes the same proof in the browser, and checks it with the generated Solidity verifier.
 - The claim proof was cross-checked against an independent verifier built on @noble/curves, with 613 checks in CI. The check found a real flaw: a holder alone in a round could have claimed it again and again. We fixed it, redeployed, and a test now builds that exact forgery and sees the contract refuse it.
-- 83 Foundry tests passing in CI, plus fork tests against Flap's live testnet Portal, including the 30/70 tax split and the dev's penalty reaching the vault.
+- 83 Foundry tests passing in CI, plus fork tests against Flap's live testnet Portal, including the dev's chosen tax split (70/30, 40/60 and all private) and the dev's penalty reaching the vault.
 
 ### Evidence
 
-Real BNB testnet transactions, Dec 24 2026, from the test wallet `0xAd61041024cd2Cc9eaDBFc4f06B571B7d3A2af6d`:
+Real BNB testnet transactions from the test wallet `0xAd61041024cd2Cc9eaDBFc4f06B571B7d3A2af6d`:
 
 | What | Transaction |
 |---|---|
@@ -86,7 +86,7 @@ Real BNB testnet transactions, Dec 24 2026, from the test wallet `0xAd61041024cd
 | Private claim to fresh wallet `0x7328e6d417A29947bf4f0aCDD0b9E8307c86a5f6`, sent by the relayer, which paid the gas | [`0x700f0493…5c07f3`](https://testnet.bscscan.com/tx/0x700f04939bc6f8e45a11ac5264eae1c2d70866744901e53fa5f11e90385c07f3) |
 | Second demo vault with Flap Trigger `0x1E427b89EA8461f95EC88D57a139B995Dd791Ac7`: created, then a round closed | [`0x95b72fcd…6befd6`](https://testnet.bscscan.com/tx/0x95b72fcd24cf88ae8cd7ca624cbe4d23f414461c297180eaed65b1caf06befd6), [`0x3eb025cd…6ac8b3`](https://testnet.bscscan.com/tx/0x3eb025cdbce33dcd5abb62c3240ce1a96db1f73a682c034d78e9cf2e956ac8b3) |
 | Current vault factory `0x8EbB…9b45` deployed (Dec 25) | [`0x29284a71…79eb9b`](https://testnet.bscscan.com/tx/0x29284a71870ee0c7dd3bed8ad5d4cfdb5e21b933af7a7c88fc2bb921e479eb9b) |
-| Current launcher factory `0xbcA6…7501` deployed (Dec 25) | [`0x33e459eb…ad6698`](https://testnet.bscscan.com/tx/0x33e459ebd6c01ec33cb96def76c229edbf5301d71dd5c37163e6e62869ad6698) |
+| Current launcher factory `0x98ee…0779` deployed, with the dev's choice of tax split (Dec 30) | [`0x1d8e497a…c57e2`](https://testnet.bscscan.com/tx/0x1d8e497a588be7f7b66ab2e794012538561f30899b93df896d66ca04368c57e2) |
 
 The Dec 24 claims ran on the first vault factory, which we retired on Dec 25 after the reference check found the forged-claim flaw below. The current factory has not paid a live claim yet; its full path is covered by the tests and the rehearsal.
 

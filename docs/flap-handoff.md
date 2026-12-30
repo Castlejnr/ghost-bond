@@ -16,7 +16,7 @@ One entry for the Flap track: a **Sealed Dev Bond** Launcher with a **Ghost Divi
 
 | | Address |
 |---|---|
-| Launcher Factory (Sealed Dev Bond, lf-v1) | `0xbcA6AA777D0F1D124E8Dd74765480f6e0A0B7501` |
+| Launcher Factory (Sealed Dev Bond, lf-v1) | `0x98ee617b93044BB65b24d9b793b9086E986E0779` |
 | Vault Factory (Ghost Dividends, pl-v1) | `0x8EbB71F1c26c46B1C37e5BD035A8149F8cba9b45` |
 | Vault acceptance token | `0xf8ac72e7adefbce6ff22d9a9238512933e247777` |
 | Pool Launch Portal | `0x000042108465206185A077Edc3F3fd2b49060000` |

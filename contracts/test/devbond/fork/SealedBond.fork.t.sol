@@ -276,7 +276,7 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
     /// @notice For BNB Chain Support: the live Portal's creation floor for this launch, the exact revert below it,
     ///         and what a lower factory multiplier (Flap's own setting) would bring it down to. Spends nothing.
     function test_fork_probeCreationFloor() public {
-        address liveFactory = 0xbcA6AA777D0F1D124E8Dd74765480f6e0A0B7501;
+        address liveFactory = 0x98ee617b93044BB65b24d9b793b9086E986E0779;
         (bool en, uint16 mult) = portal.launcherFactoryMultiplier(liveFactory);
         emit log_named_address("portal", portalAddr);
         emit log_named_uint("live: creation paused flag", portal.featureFlags() & 1);

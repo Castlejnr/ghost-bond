@@ -6,7 +6,7 @@ import { bscTestnet } from "viem/chains";
 import QRCode from "qrcode";
 import { newSecret, proverInputs, xSessionInputs, burnTagOf, dateToXIdBound } from "../../cli/lib.mjs";
 
-const FACTORY = "0xbcA6AA777D0F1D124E8Dd74765480f6e0A0B7501"; // devbond/DEPLOYMENTS.md
+const FACTORY = "0x98ee617b93044BB65b24d9b793b9086E986E0779"; // devbond/DEPLOYMENTS.md
 const X_VERIFIER = "0x236C4AF8e0674fB22a139DDE4C2A518CBA819932";
 const RPC = "https://bsc-testnet-dataseed.bnbchain.org";
 const ID_KEY = "sealed-bond-identity";

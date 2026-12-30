@@ -13,7 +13,7 @@ Rehearsed end to end on a fork of the live BNB Testnet Portal by `test_dryRun_re
 Actions → **BNB testnet** → Run workflow, with:
 
 - script: `script/LaunchGhostBond.s.sol:LaunchGhostBond`
-- env: `LAUNCHER_FACTORY=0xbcA6AA777D0F1D124E8Dd74765480f6e0A0B7501 BOND_FILE=script/bond-proof.json`
+- env: `LAUNCHER_FACTORY=0x98ee617b93044BB65b24d9b793b9086E986E0779 BOND_FILE=script/bond-proof.json`
 
 The run prints the Launcher, the token and the Ghost Dividends vault. If the bond factory is redeployed first, swap in its address.
 
