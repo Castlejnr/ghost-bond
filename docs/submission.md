@@ -69,7 +69,7 @@ Pool Launch Launcher and Vault (pl-v1), Flap's DIVIDEND fee slot, Flap Trigger S
 
 - The Sealed Dev Bond's Noir circuit is fully built and tested: every CI run compiles it with tamper checks, makes a real UltraHonk proof, makes the same proof in the browser, and checks it with the generated Solidity verifier.
 - The claim proof was cross-checked against an independent verifier built on @noble/curves, with 613 checks in CI. The check found a real flaw: a holder alone in a round could have claimed it again and again. We fixed it, redeployed, and a test now builds that exact forgery and sees the contract refuse it.
-- 83 Foundry tests passing in CI, plus fork tests against Flap's live testnet Portal, including the dev's chosen tax split (70/30, 40/60 and all private) and the dev's penalty reaching the vault.
+- 86 Foundry tests passing in CI, plus fork tests against Flap's live testnet Portal, including the dev's chosen tax split (70/30, 40/60 and all private) and the dev's penalty reaching the vault.
 
 ### Evidence
 
@@ -92,8 +92,8 @@ The Dec 24 claims ran on the first vault factory, which we retired on Dec 25 aft
 
 CI on the current code, all green:
 
-- [Contracts and ring signer cross-check](https://github.com/Castlejnr/ghost-bond/actions/runs/52654861286): 83 Foundry tests pass, and "613 checks passed against @noble/curves bn254".
-- [Sealed Dev Bond circuit](https://github.com/Castlejnr/ghost-bond/actions/runs/52654861294): Noir compile with tamper checks, a real UltraHonk proof, the browser prover, and the generated Solidity verifier accepting the real proof (3 real-proof tests), plus 43 bond tests and the fork tests below.
+- [Contracts and ring signer cross-check](https://github.com/Castlejnr/ghost-bond/actions/runs/52718058410): 86 Foundry tests pass, and "613 checks passed against @noble/curves bn254".
+- [Sealed Dev Bond circuit](https://github.com/Castlejnr/ghost-bond/actions/runs/52718058409): Noir compile with tamper checks, a real UltraHonk proof, the browser prover, and the generated Solidity verifier accepting the real proof (3 real-proof tests), plus 43 bond tests and the fork tests below.
 
 Dec 29 rehearsal: the whole real launch ran in one go on a fork of live BNB testnet (`test_dryRun_realLaunchInOneGo`): Pool Launch through our launcher, tax into the vault, a paid round and a private claim to a fresh wallet. It was a fork, so it has no transaction hashes, and two steps were stand-ins: Flap switching on our launcher and the dev's bond proof.
 
