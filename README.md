@@ -7,6 +7,19 @@ It is our Flap track entry for the BNB Chain Privacy Hackathon: one Flap **Pool 
 - **Ghost Dividends** (vault): Flap's favourite feature, now private. 30% of the trading tax goes to Flap's own holder dividends as usual, and 70% goes to a private lane: holders who shield their tokens are paid BNB dividends, and each holder collects their share to any wallet with a ring signature, so the payout doesn't show which note, or which holding wallet, it came from. Works for every holder, including people who bought on the market.
 - **Sealed Dev Bond** (launcher): the dev bonds a real, Flap-verified X account with a zero-knowledge proof before the raise opens. Taking tokens out before the unlock date pays a penalty to backers and holders, marks the sealed record Broken and leaves no trace of the account; the dev can instead choose to have it name the account on-chain and burn it for future bonds, which the top trust level needs. Each sealed account builds a track record of bonds kept and broken, and anyone can vouch BNB behind a dev: returned with a share of the dev's tokens if the bond is kept, lost to holders if it breaks. The account can be proved with no post at all (a Reclaim zkTLS claim of the signed-in X session) or with one unlabelled 8-word post that can be deleted. See [docs/sealed-dev-bond.md](docs/sealed-dev-bond.md).
 
+## Flap doesn't pick winners
+
+The bond judges nobody. Any dev can still launch on Flap without one. The badge is evidence a dev chooses to offer, built only from bond history on-chain, and only the contract can slash, by rules fixed before the raise opens.
+
+## Build on it
+
+Both pieces are Flap building blocks that any other Flap launch or Flap App can plug in, the way an app store lets anyone build on the same parts:
+
+- **Any Flap token** can pick the Ghost Dividends vault factory (`0x8EbB71F1c26c46B1C37e5BD035A8149F8cba9b45`) as its tax vault with two settings, note size and round length, and gets the Flap panel as it is.
+- **Any Pool Launch** can use the Sealed Dev Bond launcher factory (`0xbcA6AA777D0F1D124E8Dd74765480f6e0A0B7501`) through Flap's Portal, once Flap switches it on. `contracts/script/LaunchGhostBond.s.sol` shows the whole call.
+- **Any Flap App or wallet** can add private claims with `sdk/ghostRing.ts`: plain TypeScript on viem that makes note keys and signs and checks claims. The claim relayer takes a signed claim for any Ghost Dividends vault, and the vault's public reads (`vaultStatus`, `getEpoch`, `totalReceived`, `totalClaimed`) let any app show the public money side.
+- **Any app** can read a dev's bond record and tier from the launcher (`reputation`, `bondTier`), so the same evidence follows a dev from launch to launch.
+
 ## Known limits, stated plainly
 
 - **Reclaim's attestor sees the account during the check.** The no-post X proof, the follower and post floors and the Ethos score are signed by Reclaim Protocol's public zkTLS attestor (no account or key of ours involved). The X session cookies stay hidden from it, but it learns the matched values (account, handle, counts) while it checks them; the chain never does. A real Ethos claim from it passes the bond circuit; the X claim uses the same format and is tested with stand-in claims until a dev runs it with their own signed-in session.

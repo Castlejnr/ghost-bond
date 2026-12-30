@@ -41,7 +41,17 @@ Flap bonus items covered: **private Vault claims** (Ghost Dividends) and a **hid
 - **Automatic by default.** Flap Trigger Service closes every dividend round and releases every kept bond on its own, with no bot of ours to run. Holders can sign their next 12 rounds once, and each payout arrives by itself.
 - **Permissionless by design.** Anyone can trigger the next dividend round. No one has to reveal their bags. Anyone can also submit a claim or retry a failed close, and if our relayer goes down, every round can still be claimed straight from the vault. Nobody can block a payout.
 - **Standard rails, no judging.** Trust levels come only from bond history on-chain. Nobody keeps a list, judges devs or holds a key. Upgrades go through Flap's Guardian only.
+- **Flap doesn't pick winners, and neither does the bond.** The bond judges nobody. Any dev can still launch on Flap without one. The badge is evidence a dev chooses to offer, and only the contract can slash, by rules fixed before the raise opens.
 - **Community keeps people.** Anyone can vouch BNB behind a dev they believe in. Keep the bond and vouchers get their BNB back plus a share of the dev's tokens. Break it and their BNB goes to holders.
+
+### Build on it
+
+Both pieces are Flap building blocks that any other Flap launch or Flap App can plug in, the way an app store lets anyone build on the same parts:
+
+- **Any Flap token** can pick the Ghost Dividends vault factory (`0x8EbB71F1c26c46B1C37e5BD035A8149F8cba9b45`) as its tax vault with two settings, note size and round length, and gets the Flap panel as it is.
+- **Any Pool Launch** can use the Sealed Dev Bond launcher factory (`0xbcA6AA777D0F1D124E8Dd74765480f6e0A0B7501`) through Flap's Portal, once Flap switches it on. `contracts/script/LaunchGhostBond.s.sol` shows the whole call.
+- **Any Flap App or wallet** can add private claims with `sdk/ghostRing.ts`: plain TypeScript on viem that makes note keys and signs and checks claims. The claim relayer takes a signed claim for any Ghost Dividends vault, and the vault's public reads (`vaultStatus`, `getEpoch`, `totalReceived`, `totalClaimed`) let any app show the public money side.
+- **Any app** can read a dev's bond record and tier from the launcher (`reputation`, `bondTier`), so the same evidence follows a dev from launch to launch.
 
 ### Flap building blocks used
 
