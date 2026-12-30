@@ -56,7 +56,7 @@ Pool Launch Launcher and Vault (pl-v1), Flap's DIVIDEND fee slot, Flap Trigger S
 ### How we checked it
 
 - The claim proof was cross-checked against an independent verifier built on @noble/curves, with 613 checks in CI. The check found a real flaw: a holder alone in a round could have claimed it again and again. We fixed it, redeployed, and a test now builds that exact forgery and sees the contract refuse it.
-- [N] Foundry tests, plus fork tests against Flap's live testnet Portal, including the 30/70 tax split and the dev's penalty reaching the vault.
+- 83 Foundry tests passing in CI, plus fork tests against Flap's live testnet Portal, including the 30/70 tax split and the dev's penalty reaching the vault.
 - The bond circuit proves in CI and its generated verifier checks the proof on-chain.
 
 ### Known limits, stated plainly
