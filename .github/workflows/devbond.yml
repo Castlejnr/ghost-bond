@@ -34,6 +34,9 @@ jobs:
       - name: CLI deps
         run: npm ci
         working-directory: devbond/cli
+      - name: SDK deps (the joint-entry tests call sdk/cli.ts through ffi)
+        run: npm ci
+        working-directory: sdk
       - name: Build the test vector (stand-in oracle key)
         run: node mock.mjs 0x236C4AF8e0674fB22a139DDE4C2A518CBA819932 0x1000000000000000000000000000000000000001 ../circuits/sealed_bond/Prover.toml ../../contracts/test/devbond/vectors/mock-attestation.json
         working-directory: devbond/cli
