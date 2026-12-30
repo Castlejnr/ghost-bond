@@ -9,10 +9,17 @@ The launch side of Ghost Bond: a Flap **Pool Launch Launcher** where the dev sta
 - **Backers** buy into the raise knowing a real, aged X account stands behind the dev. If the dev pulls their tokens out early, backers get part of the dev's tokens.
 - **Holders** get the dev's BNB stake and every vouch if the bond breaks, paid like tax through the Ghost Dividends vault, which they claim privately to any wallet.
 - **Vouchers** are the dev's community: anyone can lock BNB behind a dev they believe in. Keep the bond and vouchers get their BNB back plus a share of the dev's tokens. Break it and their BNB goes to holders. Backers stand behind a dev together, and share in it when the dev delivers.
-- **The dev** keeps the account sealed, but stays accountable. Breaking the bond always costs money and marks their sealed record Broken for good. Naming the account on-chain is the dev's choice: devs who put the account itself on the line can reach the top trust level, and a named account can never bond again.
+- **The dev** is anon but accountable: the account stays sealed, and the record stays with it. Breaking the bond always costs money and marks their sealed record Broken for good. Naming the account on-chain is the dev's choice: devs who put the account itself on the line can reach the top trust level, and a named account can never bond again.
 - **The contract sets every rule.** Trust levels and the burned list come only from bond history on-chain. Nobody keeps a list, judges devs or holds a key.
 
 Flap parts used: Pool Launch Launcher and Vault (pl-v1), the X Verifier, the Trigger service and the Flap UI template, plus Reclaim Protocol zkTLS for the no-post X proof and the Ethos score.
+
+## Trust assumptions
+
+- **Flap's X Verifier (post path).** It's Flap's own oracle. The circuit checks the oracle's signature on its attestation of the post, not X itself, so a false signature from the oracle would pass. That's the one trust point on this path, the same one every app on Flap's X Verifier relies on.
+- **The public post (post path).** It's 8 ordinary words with no label, posted once on the dev's own account, then deleted. Later launches reuse that one attestation, so no post ever lines up in time with a launch, and nothing in it names the launch. Someone reading that account while the post is up could see the words. The no-post path avoids even that, and only it can prove the follower and post floors.
+- **Reclaim's attestor (no-post path).** It sees the matched values (account ID, handle, counts) while it checks them, never the session cookies. The chain sees only the floors.
+- **Aged accounts can be bought.** The account-age floor stops fresh throwaways, but an old account can still be bought. So the X proof is supporting evidence, and the slashable bond (staked BNB, locked tokens, every vouch) is the real cost of a rug.
 
 ## The problem
 

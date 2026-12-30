@@ -32,7 +32,7 @@ The dev side is the anti-rug half. Before the raise opens, the dev puts real BNB
 ### Two privacy pieces, one Pool Launch
 
 - **Ghost Dividends (the Vault).** The dev picks the tax split at launch: 30% to 100% goes to a public vault, and the rest goes to Flap's own holder dividends as usual (our launch uses 70/30). The vault is public: the Flap panel shows the tax this round, the next payout per note, all-time totals and a close-round button anyone can press. Holders who shield their tokens collect their share to a fresh wallet with a ring signature, which proves "one of these notes is mine" without saying which. This works for every holder, including people who bought on the market, and a relayer pays the gas, so the new wallet needs no BNB.
-- **Sealed Dev Bond (the Launcher).** Before the raise opens, the dev proves with zero knowledge that a real, aged X account stands behind the launch, and locks BNB and their tokens behind it. Pulling out early costs them money and marks the record Broken, paid to backers and holders. Naming the account is the dev's own choice, never a committee's. The proof is a Noir circuit (UltraHonk), fully built and tested: CI compiles it with tamper checks, makes a real proof, makes the same proof in the browser, and checks it with the generated Solidity verifier. The account behind it is attested by Flap's X Verifier from one unlabelled 8-word post, or, on the newer no-post path, by a Reclaim zkTLS claim of the dev's signed-in X session.
+- **Sealed Dev Bond (the Launcher): anon but accountable.** Before the raise opens, the dev proves with zero knowledge that a real, aged X account stands behind the launch, and locks BNB and their tokens behind it. Pulling out early costs them money and marks the record Broken, paid to backers and holders. Naming the account is the dev's own choice, never a committee's. The track record belongs to the X account, not a wallet: a good record can't be faked or bought, starting over only goes back to New, and an account put on the line and broken can never bond again. The proof is a Noir circuit (UltraHonk), fully built and tested: CI compiles it with tamper checks, makes a real proof, makes the same proof in the browser, and checks it with the generated Solidity verifier. The account behind it is attested by Flap's X Verifier from one unlabelled 8-word post, or, on the newer no-post path, by a Reclaim zkTLS claim of the dev's signed-in X session.
 
 Flap bonus items covered: **private Vault claims** (Ghost Dividends) and a **hidden developer identity** (the sealed bond).
 
@@ -101,11 +101,17 @@ Dec 29 rehearsal: the whole real launch ran in one go on a fork of live BNB test
 
 The contracts are live on BNB testnet and the private claim has paid a fresh wallet there. The one real Pool Launch with both pieces waits on Flap switching on our launcher factory and about 0.56 more test BNB. Until then, the evidence above is what we can show.
 
+### Trust assumptions
+
+- **Flap's X Verifier (post path).** It's Flap's own oracle. The circuit checks the oracle's signature on its attestation of the post, not X itself, so a false signature from the oracle would pass. That's the one trust point on this path, the same one every app on Flap's X Verifier relies on.
+- **The public post (post path).** It's 8 ordinary words with no label, posted once on the dev's own account, then deleted. Later launches reuse that one attestation, so no post ever lines up in time with a launch, and nothing in it names the launch. Someone reading that account while the post is up could see the words. The no-post path avoids even that, and only it can prove the follower and post floors.
+- **Reclaim's attestor (no-post path).** It sees the matched values (account ID, handle, counts) while it checks them, never the session cookies. The chain sees only the floors.
+- **Aged accounts can be bought.** The account-age floor stops fresh throwaways, but an old account can still be bought. So the X proof is supporting evidence, and the slashable bond (staked BNB, locked tokens, every vouch) is the real cost of a rug.
+
 ### Known limits, stated plainly
 
 - The bond covers the dev's bonded share. It can't see a second wallet.
 - Privacy grows with the crowd. With only a few shielded notes, a claim hides among only a few, so the panel labels every ring strong, fair or weak.
-- Reclaim's attestor sees the matched account values while it checks them, never the cookies. The chain sees only the floors.
 - The relayer is a convenience. Claims never depend on it.
 
 ### Next
