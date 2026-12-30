@@ -1,0 +1,29 @@
+name: Testnet evidence (print tx hashes from earlier testnet runs)
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Space-separated run ids of testnet.yml
+        required: true
+permissions:
+  actions: read
+  contents: read
+jobs:
+  print:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Print each run's broadcast transactions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNS: ${{ inputs.runs }}
+        run: |
+          for r in $RUNS; do
+            echo "=== run $r"
+            d="art/$r"; mkdir -p "$d"
+            gh run download "$r" -R "$GITHUB_REPOSITORY" -D "$d" >/dev/null 2>&1 || { echo "no artifact"; continue; }
+            find "$d" -name 'run-latest.json' | while read -r f; do
+              echo "--- $f"
+              jq -r '.transactions[] | [.hash, (.transactionType // ""), (.contractName // ""), (.function // ""), (.contractAddress // .transaction.to // "")] | @tsv' "$f"
+              jq -r '.receipts[] | [.transactionHash, .status] | @tsv' "$f" | sed 's/^/receipt /'
+            done
+          done
