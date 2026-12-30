@@ -247,6 +247,26 @@ function TierLine({ tier, checkedAgo, m }: { tier: number; checkedAgo: number | 
   );
 }
 
+// ── What breaks the bond, in plain words, from this bond's own numbers (the contract's earlyExit / settle) ──
+function BreakRules({ unlock, slashPct, stake, vouched, onTheLine, m }:
+  { unlock: string; slashPct: string; stake: string; vouched: string; onTheLine: boolean; m: Messages }) {
+  const item: CSSProperties = { fontSize: 13 };
+  return (
+    <section aria-label={m.breakTitle} style={{ borderTop: `1px solid ${rule}`, paddingTop: 10, display: "grid", gap: 6 }}>
+      <span style={{ fontWeight: 700, fontSize: 14 }}>{m.breakTitle}</span>
+      <p style={{ margin: 0, fontSize: 13 }}>{m.breakOnly.replace("{date}", unlock)}</p>
+      <p style={muted}>{m.breakThen}</p>
+      <ul style={{ margin: 0, paddingInlineStart: 18, display: "grid", gap: 3 }}>
+        <li style={item}>{m.breakSlash.replace("{pct}", slashPct)}</li>
+        <li style={item}>{m.breakStake.replace("{stake}", stake).replace("{vouched}", vouched)}</li>
+        <li style={item}>{onTheLine ? m.breakNamed : m.breakSealed}</li>
+      </ul>
+      <p style={muted}>{m.breakKept.replace("{date}", unlock)}</p>
+      <p style={muted}>{m.breakLimit}</p>
+    </section>
+  );
+}
+
 // ── What stays private, what is public, whom you trust (borrowed from L2BEAT's privacy pages) ──
 function PrivacyBox({ m }: { m: Messages }) {
   const col = (title: string, items: string[]) => (
@@ -589,6 +609,9 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
   const revealedXId = asUnits(s?.revealedXId);
   const rep = unpackReputation(asUnits(s?.reputation));
   const stakeWei = asUnits(s?.stake), vouchedWei = asUnits(s?.vouched), myVouch = asUnits(s?.myVouch);
+  const slashBps = asUnits(s?.slashBps) === null ? null : Number(asUnits(s?.slashBps));
+  const lockSecs = asUnits(s?.lockDuration);
+  const lockDays = lockSecs === null ? null : Number(lockSecs / 86400n);
   const atRisk = (phase === 0n || phase === 1n) && stakeWei !== null && vouchedWei !== null ? stakeWei + vouchedWei : null;
   // vouching closes when the raise fills, so every voucher carries the whole lock
   const vouchOpen = raiseOpen;
@@ -695,6 +718,13 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
               <Seal state={seal} m={m} />
               <p style={{ margin: 0, fontSize: 15 }}>{story}</p>
               {bondTier !== null && <TierLine tier={bondTier} checkedAgo={checkedAgo} m={m} />}
+              {(phase === 0n || phase === 1n) && (
+                <BreakRules
+                  unlock={phase !== null && phase >= 1n ? dateOf(unlockAt, locale, m.unknown)
+                    : lockDays !== null ? m.breakUnlockLater.replace("{n}", String(lockDays)) : m.unknown}
+                  slashPct={slashBps === null ? m.unknown : String(slashBps / 100)}
+                  stake={bnb(stakeWei, m.unknown)} vouched={bnb(vouchedWei, m.unknown)} onTheLine={onTheLine} m={m} />
+              )}
               {timeline !== null && <BondChecks checks={checks} m={m} />}
               {timeline !== null && (
                 <p style={muted}><strong>{m.devControls}:</strong> {m.devControlsText.replace("{date}", phase !== null && phase >= 1n ? dateOf(unlockAt, locale, m.unknown) : m.unlockAfterLaunch)}</p>

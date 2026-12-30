@@ -78,6 +78,14 @@
       "functionName": "vouches",
       "returns": "uint256",
       "account": true
+    },
+    "slashBps": {
+      "functionName": "slashBps",
+      "returns": "uint16"
+    },
+    "lockDuration": {
+      "functionName": "lockDuration",
+      "returns": "uint64"
     }
   },
   "transactions": {

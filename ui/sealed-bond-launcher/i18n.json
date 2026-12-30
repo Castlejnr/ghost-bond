@@ -194,7 +194,17 @@
     "devControls": "Dev controls",
     "devControlsText": "no bonded tokens until {date} (they sit in this Launcher), no minting (Flap's standard token), and no liquidity (Flap's Pool Launch adds it). No one can change these rules; only Flap's Guardian can upgrade the contracts.",
     "unlockAfterLaunch": "the unlock date set at launch",
-    "releaseWaiting": "Past the unlock date: Flap's Trigger Service releases this bond on its own. If it hasn't run yet, anyone can release it below."
+    "releaseWaiting": "Past the unlock date: Flap's Trigger Service releases this bond on its own. If it hasn't run yet, anyone can release it below.",
+    "breakTitle": "What breaks this bond",
+    "breakOnly": "Only one thing: the dev taking their bonded tokens out before {date}. The contract holds those tokens, so there's no other way to get them early.",
+    "breakThen": "If that happens, the same transaction does all of this, and nobody decides:",
+    "breakSlash": "{pct}% of the dev's bonded tokens go to backers.",
+    "breakStake": "The dev's stake ({stake}) and every vouch ({vouched}) go to the Ghost Dividends vault, for holders.",
+    "breakNamed": "The X account is named on-chain and can never bond again.",
+    "breakSealed": "The record shows Broken. The account isn't named, so it starts over at New.",
+    "breakKept": "If the dev waits until {date}, anyone can settle it: the dev gets the tokens and stake back, and vouchers get their BNB back plus their reward.",
+    "breakLimit": "It can't see tokens the dev buys or sells from other wallets.",
+    "breakUnlockLater": "{n} days after launch"
   },
   "zh": {
     "network": "BSC 测试网",
@@ -391,7 +401,17 @@
     "devControls": "开发者能控制",
     "devControlsText": "在 {date} 前没有担保代币（存放在此 Launcher 中）、不能增发（Flap 标准代币）、不控制流动性（由 Flap 的 Pool Launch 添加）。没人能改这些规则；只有 Flap 的 Guardian 能升级合约。",
     "unlockAfterLaunch": "发射时设定的解锁日",
-    "releaseWaiting": "已过解锁日：Flap 的 Trigger Service 会自动释放这笔担保。如果还没执行，任何人都可以在下面释放。"
+    "releaseWaiting": "已过解锁日：Flap 的 Trigger Service 会自动释放这笔担保。如果还没执行，任何人都可以在下面释放。",
+    "breakTitle": "什么会让押金违约",
+    "breakOnly": "只有一种情况：开发者在 {date} 之前取走被押的代币。这些代币由合约保管，没有其他提前取出的方法。",
+    "breakThen": "一旦发生，同一笔交易会自动完成以下全部，没有人能干预：",
+    "breakSlash": "开发者被押代币的 {pct}% 分给支持者。",
+    "breakStake": "开发者的押金（{stake}）和所有担保（{vouched}）进入 Ghost Dividends 金库，分给持有人。",
+    "breakNamed": "X 账号写上链，且永远不能再押。",
+    "breakSealed": "履历标为违约。账号不会被公开，因此从新手重新开始。",
+    "breakKept": "如果开发者等到 {date}，任何人都可以结算：开发者取回代币和押金，担保人取回 BNB 并获得奖励。",
+    "breakLimit": "合约看不到开发者用其他钱包买卖的代币。",
+    "breakUnlockLater": "上线后 {n} 天"
   },
   "ko": {
     "network": "BSC 테스트넷",
@@ -588,6 +608,16 @@
     "devControls": "개발자가 통제하는 것",
     "devControlsText": "{date}까지 담보 토큰 없음(이 Launcher에 보관), 발행 불가(Flap 표준 토큰), 유동성 없음(Flap Pool Launch가 추가). 아무도 이 규칙을 바꿀 수 없고 Flap의 Guardian만 계약을 업그레이드할 수 있습니다.",
     "unlockAfterLaunch": "런치 때 정해지는 잠금 해제일",
-    "releaseWaiting": "잠금 해제일이 지났습니다. Flap Trigger Service가 이 담보를 자동으로 해제합니다. 아직 실행되지 않았다면 누구나 아래에서 해제할 수 있습니다."
+    "releaseWaiting": "잠금 해제일이 지났습니다. Flap Trigger Service가 이 담보를 자동으로 해제합니다. 아직 실행되지 않았다면 누구나 아래에서 해제할 수 있습니다.",
+    "breakTitle": "이 보증이 깨지는 경우",
+    "breakOnly": "단 한 가지: 개발자가 {date} 전에 보증된 토큰을 꺼내는 경우입니다. 토큰은 계약이 보관하므로 일찍 꺼낼 다른 방법은 없습니다.",
+    "breakThen": "그러면 같은 거래에서 아래가 모두 자동으로 처리되며, 누구도 결정하지 않습니다:",
+    "breakSlash": "개발자의 보증 토큰 중 {pct}%가 후원자에게 갑니다.",
+    "breakStake": "개발자의 보증금({stake})과 모든 보증({vouched})이 Ghost Dividends 금고로 가서 보유자에게 돌아갑니다.",
+    "breakNamed": "X 계정이 온체인에 기록되고 다시는 보증할 수 없습니다.",
+    "breakSealed": "이력에 위반이 표시됩니다. 계정은 공개되지 않으므로 신규부터 다시 시작합니다.",
+    "breakKept": "개발자가 {date}까지 기다리면 누구나 정산할 수 있습니다: 개발자는 토큰과 보증금을 돌려받고, 보증인은 BNB와 보상을 받습니다.",
+    "breakLimit": "개발자가 다른 지갑으로 사고파는 토큰은 볼 수 없습니다.",
+    "breakUnlockLater": "출시 후 {n}일"
   }
 }
