@@ -204,7 +204,7 @@
     "breakSealed": "The record shows Broken. The account isn't named, so it starts over at New.",
     "breakKept": "If the dev waits until {date}, anyone can settle it: the dev gets the tokens and stake back, and vouchers get their BNB back plus their reward.",
     "breakLimit": "It can't see tokens the dev buys or sells from other wallets.",
-    "breakUnlockLater": "{n} days after launch"
+    "breakUnlockLater": "the unlock date (set when the raise fills)"
   },
   "zh": {
     "network": "BSC 测试网",
@@ -411,7 +411,7 @@
     "breakSealed": "履历标为违约。账号不会被公开，因此从新手重新开始。",
     "breakKept": "如果开发者等到 {date}，任何人都可以结算：开发者取回代币和押金，担保人取回 BNB 并获得奖励。",
     "breakLimit": "合约看不到开发者用其他钱包买卖的代币。",
-    "breakUnlockLater": "上线后 {n} 天"
+    "breakUnlockLater": "解锁日期（募资完成时确定）"
   },
   "ko": {
     "network": "BSC 테스트넷",
@@ -618,6 +618,6 @@
     "breakSealed": "이력에 위반이 표시됩니다. 계정은 공개되지 않으므로 신규부터 다시 시작합니다.",
     "breakKept": "개발자가 {date}까지 기다리면 누구나 정산할 수 있습니다: 개발자는 토큰과 보증금을 돌려받고, 보증인은 BNB와 보상을 받습니다.",
     "breakLimit": "개발자가 다른 지갑으로 사고파는 토큰은 볼 수 없습니다.",
-    "breakUnlockLater": "출시 후 {n}일"
+    "breakUnlockLater": "잠금 해제일(모금이 차면 정해짐)"
   }
 }

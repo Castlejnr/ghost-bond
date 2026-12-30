@@ -610,8 +610,6 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
   const rep = unpackReputation(asUnits(s?.reputation));
   const stakeWei = asUnits(s?.stake), vouchedWei = asUnits(s?.vouched), myVouch = asUnits(s?.myVouch);
   const slashBps = asUnits(s?.slashBps) === null ? null : Number(asUnits(s?.slashBps));
-  const lockSecs = asUnits(s?.lockDuration);
-  const lockDays = lockSecs === null ? null : Number(lockSecs / 86400n);
   const atRisk = (phase === 0n || phase === 1n) && stakeWei !== null && vouchedWei !== null ? stakeWei + vouchedWei : null;
   // vouching closes when the raise fills, so every voucher carries the whole lock
   const vouchOpen = raiseOpen;
@@ -721,7 +719,7 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
               {(phase === 0n || phase === 1n) && (
                 <BreakRules
                   unlock={phase !== null && phase >= 1n ? dateOf(unlockAt, locale, m.unknown)
-                    : lockDays !== null ? m.breakUnlockLater.replace("{n}", String(lockDays)) : m.unknown}
+                    : m.breakUnlockLater}
                   slashPct={slashBps === null ? m.unknown : String(slashBps / 100)}
                   stake={bnb(stakeWei, m.unknown)} vouched={bnb(vouchedWei, m.unknown)} onTheLine={onTheLine} m={m} />
               )}
@@ -853,7 +851,6 @@ export function Launcher({ context, messages: m, host }: DetailProps) {
                 <Datum label={m.factory}>{identity.factoryAddress}</Datum>
                 <Datum label={m.launcher}>{launcherAddress}</Datum>
                 {s?.creator && <Datum label={m.creator}>{s.creator}</Datum>}
-                {s?.token && addressPattern.test(s.token) && <Datum label={m.token}>{s.token}</Datum>}
                 {s?.vault && addressPattern.test(s.vault) && <Datum label={m.vault}>{s.vault}</Datum>}
               </dl>
             </details>

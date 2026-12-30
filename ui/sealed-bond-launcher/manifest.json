@@ -48,10 +48,6 @@
       "functionName": "creator",
       "returns": "address"
     },
-    "token": {
-      "functionName": "token",
-      "returns": "address"
-    },
     "vault": {
       "functionName": "vault",
       "returns": "address"
@@ -81,11 +77,7 @@
     },
     "slashBps": {
       "functionName": "slashBps",
-      "returns": "uint16"
-    },
-    "lockDuration": {
-      "functionName": "lockDuration",
-      "returns": "uint64"
+      "returns": "uint256"
     }
   },
   "transactions": {
