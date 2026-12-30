@@ -8,6 +8,7 @@ export const ghostVaultAbi = parseAbi([
   "function getNotes(uint256 offset, uint256 limit) view returns (address[] owners, uint256[] activeFrom, uint256[] exitEpoch, uint256[] px, uint256[] py)",
   "function getEpoch(uint256 epoch) view returns (uint256 revenue, uint256 perNote, uint256 eligibleNotes, uint256 claims, uint256 claimed, uint256 closedAt, uint256 hx, uint256 hy)",
   "function isKeyImageUsed(uint256 ix, uint256 iy) view returns (bool)",
+  "function totalReceived() view returns (uint256)",
   "function totalClaimed() view returns (uint256)",
   "function shield(uint256[] pubkeys)",
   "function unshield(uint256 noteId)",

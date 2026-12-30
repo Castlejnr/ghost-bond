@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowRight, EyeOff, Ghost, KeyRound, RefreshCcw, Send, ShieldCheck, Timer, Wallet } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, Ghost, KeyRound, RefreshCcw, Send, ShieldCheck, Timer, Wallet } from "lucide-react";
 import { encodeAbiParameters, encodePacked, isAddress, keccak256, toBytes, toHex, type Hex } from "viem";
 import type { Address, VaultComponentProps } from "@/src/sdk";
 import { erc20Abi, formatTokenAmount, handleTxError, readTaxVaultHostContext, useFlapSdk } from "@/src/sdk";
@@ -263,6 +263,9 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
   const [autoProgress, setAutoProgress] = useState<string | null>(null);
   const [failedTriggerId, setFailedTriggerId] = useState<bigint | null>(null);
   const [retrying, setRetrying] = useState(false);
+  const [triggerBooked, setTriggerBooked] = useState(false);
+  const [totalIn, setTotalIn] = useState<bigint | null>(null);
+  const [totalOut, setTotalOut] = useState<bigint | null>(null);
 
   const [shieldState, setShieldState] = useState<TxButtonState>("idle");
   const [busyNote, setBusyNote] = useState<string | null>(null);
@@ -292,15 +295,21 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
   const share = status ? status[6] : 0n;
   const nextCloseMs = status ? Number(status[1]) * 1000 : undefined;
   const closeDue = status ? Date.now() >= Number(status[1]) * 1000 : false;
+  // What one note would get if the round closed now. Unclaimed shares from the last round roll in at close, so this is a floor.
+  const nextPerNote = status && status[2] > 0n ? status[4] / status[2] : null;
 
   const load = useCallback(async () => {
-    const [st, size, count] = await Promise.all([
+    const [st, size, count, received, paid] = await Promise.all([
       sdk.readContract<StatusTuple>({ contract: "vault", address: context.vaultAddress, abi: ghostVaultAbi, functionName: "vaultStatus" }),
       sdk.readContract<bigint>({ contract: "vault", address: context.vaultAddress, abi: ghostVaultAbi, functionName: "noteSize" }),
       sdk.readContract<bigint>({ contract: "vault", address: context.vaultAddress, abi: ghostVaultAbi, functionName: "noteCount" }),
+      sdk.readContract<bigint>({ contract: "vault", address: context.vaultAddress, abi: ghostVaultAbi, functionName: "totalReceived" }),
+      sdk.readContract<bigint>({ contract: "vault", address: context.vaultAddress, abi: ghostVaultAbi, functionName: "totalClaimed" }),
     ]);
     setStatus(st);
     setNoteSize(size);
+    setTotalIn(received);
+    setTotalOut(paid);
 
     const rows: NoteRow[] = [];
     for (let offset = 0n; offset < count; offset += PAGE) {
@@ -365,6 +374,7 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
       const pending = await sdk.readContract<boolean>({ contract: "vault", address: context.vaultAddress, abi: ghostVaultAbi, functionName: "hasPendingTrigger" });
       if (!pending) {
         setFailedTriggerId(null);
+        setTriggerBooked(false);
         return;
       }
       const id = await sdk.readContract<bigint>({ contract: "vault", address: context.vaultAddress, abi: ghostVaultAbi, functionName: "pendingTriggerId" });
@@ -375,9 +385,12 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
         functionName: "getRequest",
         args: [id],
       });
-      setFailedTriggerId(Number(req.status) === 2 ? id : null);
+      const failed = Number(req.status) === 2;
+      setFailedTriggerId(failed ? id : null);
+      setTriggerBooked(!failed);
     } catch {
       setFailedTriggerId(null);
+      setTriggerBooked(false);
     }
   }, [context.vaultAddress, sdk]);
 
@@ -831,27 +844,44 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
 
           {riskLevel === null ? <Alert tone="danger">{t("notices.riskMissing")}</Alert> : null}
 
-          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-            <Metric label={t("labels.epoch")} value={epoch ? String(epoch) : "-"} hint={t("labels.epochHint")} tone="primary" />
-            <Metric label={t("labels.pool")} value={formatTokenAmount(status?.[4], 18, 6)} hint="BNB" tone="success" />
-            <Metric label={t("labels.earningNotes")} value={status ? String(status[2]) : "-"} hint={t("labels.waitingNotes", undefined, { count: status ? String(status[3]) : "0" })} />
-            <Metric label={t("labels.sharePerNote")} value={formatTokenAmount(share, 18, 6)} hint={t("labels.forEpoch", undefined, { epoch: String(claimableEpoch) })} tone="success" />
-          </div>
-
-          <div className="grid gap-2 sm:grid-cols-2">
-            <DetailTile icon={<Timer className="h-4 w-4" />} label={t("labels.nextClose")} value={<Countdown targetTimeMs={nextCloseMs} />} detail={t("hints.nextClose")} tone="muted" />
-            <div className="rounded-[12px] border border-white/10 bg-white/[0.03] p-3">
-              <div className="text-xs font-medium text-[#7c8899]">{t("labels.closeEpoch")}</div>
-              <Button className="mt-2 w-full" variant="outline" loading={closing} disabled={!walletReady || !closeDue} onClick={() => void closeEpoch()}>
-                {closeDue ? t("actions.closeEpoch") : t("states.notDue")}
-              </Button>
-              {failedTriggerId !== null ? (
-                <Button className="mt-2 w-full" variant="secondary" loading={retrying} disabled={!walletReady} onClick={() => void retryClose()}>
-                  {t("actions.retryClose")}
-                </Button>
-              ) : null}
-              {failedTriggerId !== null ? <p className="mt-1 text-xs font-medium leading-5 text-[#7c8899]">{t("hints.retryClose")}</p> : null}
+          {/* Public vault: anyone can see the money. Only who claims stays private. */}
+          <div className="rounded-[14px] border border-white/10 bg-black/25 p-3 sm:rounded-[16px] sm:p-4">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[#eaf1f8]">
+              <Eye className="h-4 w-4 text-[#2fd39b]" />
+              {t("sections.publicVault")}
             </div>
+            <p className="mt-1 text-xs font-medium leading-5 text-[#7c8899]">{t("hints.publicVault")}</p>
+
+            <div className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
+              <Metric label={t("labels.pool")} value={formatTokenAmount(status?.[4], 18, 6)} hint={t("labels.roundNumber", undefined, { epoch: epoch ? String(epoch) : "-" })} tone="success" />
+              <Metric label={t("labels.nextPerNote")} value={nextPerNote === null ? "-" : formatTokenAmount(nextPerNote, 18, 6)} hint={t("labels.nextPerNoteHint")} tone="primary" />
+              <Metric label={t("labels.earningNotes")} value={status ? String(status[2]) : "-"} hint={t("labels.waitingNotes", undefined, { count: status ? String(status[3]) : "0" })} />
+              <Metric label={t("labels.sharePerNote")} value={formatTokenAmount(share, 18, 6)} hint={t("labels.forEpoch", undefined, { epoch: String(claimableEpoch) })} tone="success" />
+            </div>
+
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              <DetailTile icon={<Timer className="h-4 w-4" />} label={t("labels.nextClose")} value={<Countdown targetTimeMs={nextCloseMs} />} detail={triggerBooked ? t("hints.triggerBooked") : t("hints.nextClose")} tone="muted" />
+              <div className="rounded-[12px] border border-white/10 bg-white/[0.03] p-3">
+                <div className="text-xs font-medium text-[#7c8899]">{t("labels.closeEpoch")}</div>
+                <Button className="mt-2 w-full" variant="outline" loading={closing} disabled={!walletReady || !closeDue} onClick={() => void closeEpoch()}>
+                  {closeDue ? t("actions.closeEpoch") : t("states.notDue")}
+                </Button>
+                <p className="mt-1 text-xs font-medium leading-5 text-[#7c8899]">{t("hints.closeAnyone")}</p>
+                {failedTriggerId !== null ? (
+                  <Button className="mt-2 w-full" variant="secondary" loading={retrying} disabled={!walletReady} onClick={() => void retryClose()}>
+                    {t("actions.retryClose")}
+                  </Button>
+                ) : null}
+                {failedTriggerId !== null ? <p className="mt-1 text-xs font-medium leading-5 text-[#7c8899]">{t("hints.retryClose")}</p> : null}
+              </div>
+            </div>
+
+            <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 border-t border-white/10 pt-3 text-xs sm:grid-cols-4">
+              <PublicFact label={t("labels.totalIn")} value={totalIn === null ? "-" : `${formatTokenAmount(totalIn, 18, 6)} BNB`} />
+              <PublicFact label={t("labels.totalOut")} value={totalOut === null ? "-" : `${formatTokenAmount(totalOut, 18, 6)} BNB`} />
+              <PublicFact label={t("labels.claimsMade")} value={status ? String(status[7]) : "-"} />
+              <PublicFact label={t("labels.roundsClosed")} value={epoch > 0n ? String(epoch - 1n) : "-"} />
+            </dl>
           </div>
 
           {/* Ghost key */}
@@ -1062,6 +1092,15 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
           <Alert>{t("notices.privacy")}</Alert>
         </CardContent>
       </Card>
+    </div>
+  );
+}
+
+function PublicFact({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="font-medium text-[#7c8899]">{label}</dt>
+      <dd className="truncate font-semibold tabular-nums text-[#d8e2ef]">{value}</dd>
     </div>
   );
 }
