@@ -1,7 +1,7 @@
 {
   "en": {
     "title": "Ghost Dividends",
-    "subtitle": "Public money, private claim. Everyone can see the tax this token pays into the vault and when each round closes. You collect your share to a fresh wallet, and nobody can tell which notes it came from.",
+    "subtitle": "Public money, private claim. Everyone can see the tax this token pays into the vault and when each round closes. You collect your share to a fresh wallet, and the claim doesn't show which note is yours.",
     "sections.mechanism": "How it works",
     "sections.ghostKey": "Your ghost key",
     "sections.shield": "Shield tokens",
@@ -127,7 +127,7 @@
   },
   "zh": {
     "title": "幽灵分红",
-    "subtitle": "资金公开，领取私密。任何人都能看到代币向金库支付的税收以及每轮何时结算。你把自己的分红领取到全新钱包，没人能看出它来自哪些份额。",
+    "subtitle": "资金公开，领取私密。任何人都能看到代币向金库支付的税收以及每轮何时结算。你把自己的分红领取到全新钱包，领取记录不会显示哪个份额是你的。",
     "sections.mechanism": "运作方式",
     "sections.ghostKey": "你的幽灵密钥",
     "sections.shield": "存入代币",

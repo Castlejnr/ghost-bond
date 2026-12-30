@@ -4,22 +4,24 @@ Post from your own account once the launch is live. Replace the bracketed links,
 
 ## Main post
 
-Holder dividends are Flap's favourite feature. Now they're private.
+Public money, private claim.
 
-Ghost Bond on @[Flap]: holders get paid without being tracked, and the dev backs their honesty with real money without revealing who they are.
+Ghost Bond on @[Flap]: fees go to a public vault. You claim to a fresh wallet. Dev bond gets slashed if they dump. That's it.
 
 Live on BNB testnet 👇
 [Flap preview link]
 
 ## Reply 1
 
-How it works: shield your tokens as notes. Flap's Trigger Service closes each round by itself, and you claim your share to a brand-new wallet with a ring proof: "one of these notes is mine", never which. A relayer pays the gas.
+Anyone can trigger the next dividend round. No one has to reveal their bags.
+
+Flap's Trigger Service closes each round by itself. You claim to a fresh wallet with a ring proof: "one of these notes is mine", never which. A relayer pays the gas.
 
 [video link]
 
 ## Reply 2
 
-The dev bonds a real X account with zero knowledge and locks BNB behind the launch. Anyone can vouch for them. Break the bond and holders get paid.
+The anti-rug half: the dev proves a real X account with zero knowledge, without revealing it, and puts BNB on the line. Dump early and the bond is slashed to holders.
 
 Open source: https://github.com/Castlejnr/ghost-bond
 Built for the Flap track of the BNB Chain Privacy Hackathon.

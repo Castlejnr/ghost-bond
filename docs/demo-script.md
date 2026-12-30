@@ -1,21 +1,21 @@
 # Ghost Bond: demo video script (about 2 minutes 15 seconds)
 
-Record on BNB testnet inside the Flap preview, once the real Pool Launch is live. Screen only, with a voice-over. The lines lead with what Flap's team cares about most: payouts that happen by themselves, that anyone can trigger, on standard rails, with the community at the centre.
+Record on BNB testnet inside the Flap preview, once the real Pool Launch is live. Screen only, with a voice-over. It opens on the anti-rug angle (the dev's BNB at stake, payouts nobody can block), then shows what Flap's team cares about most: payouts that happen by themselves, that anyone can trigger, on standard rails, with the community at the centre. The idea in one line: public money, private claim.
 
 ## Shots
 
 | # | Time | On screen | Voice-over |
 |---|---|---|---|
-| 1 | 0:00–0:12 | A normal tax-dividend token on BscScan: payouts going from the vault to named wallets. | "Holder dividends are Flap's favourite feature. But every payout lands in a wallet anyone can look up." |
-| 2 | 0:12–0:25 | Title card: "Ghost Bond. Flap's favourite feature, now private." | "Ghost Bond keeps Flap's dividends and adds a private lane. And the dev backs the launch with real money, without revealing who they are." |
-| 3 | 0:25–0:45 | The Sealed Bond launch page: **Sealed**, the Tier badge, "X account created before …", the bond checks list, a voucher's BNB in the vouch list. | "The dev proves a real, aged X account stands behind this launch, without saying which one. Anyone can vouch BNB behind them. Keep the bond and vouchers share in the dev's tokens. Break it and their BNB goes to holders." |
-| 4 | 0:45–0:55 | The raise fills; BscScan shows the Pool Launch, with Ghost Dividends in the vault slot and Flap's dividend slot beside it. | "The raise fills and Flap's Pool Launch creates the token. 30% of the tax goes to Flap's normal dividends, 70% to the private vault." |
-| 5 | 0:55–1:10 | Vault panel: make a ghost key, save it, shield 2 notes. A few trades; the vault balance rises. | "Holders shield their tokens as notes. Trading tax flows in." |
-| 6 | 1:10–1:25 | The round ends; BscScan shows the close sent by Flap Trigger Service, not by us. The panel shows the share per note. | "Automatic by default: Flap's Trigger Service closes every round by itself. No bot to run." |
-| 7 | 1:25–1:45 | Paste a brand-new wallet, press Ghost claim. BscScan: a ring of notes, the fresh wallet paid, the relayer paying the gas. A second claim for the same note is refused. | "The payout goes to a wallet that has never been used. The proof says one of these notes is mine, not which. Claiming twice is refused." |
+| 1 | 0:00–0:12 | The Sealed Bond launch page: the BNB stake, the Tier badge and "What breaks this bond" beside it. | "Most launches ask you to trust the dev. On this one the dev has real BNB at stake. Dump the bonded tokens early and the bond is slashed to holders." |
+| 2 | 0:12–0:25 | Title card: "Ghost Bond. Public money, private claim." | "And nobody can block the payouts. The fees go to a public vault anyone can check, anyone can close a round, and nobody has to reveal their bags to get paid." |
+| 3 | 0:25–0:45 | Back on the launch page: **Sealed**, "X account created before …", the bond checks list, a voucher's BNB in the vouch list. | "The dev proves a real, aged X account stands behind this launch, without saying which one. Anyone can vouch BNB behind them. Keep the bond and vouchers share in the dev's tokens. Break it and their BNB goes to holders." |
+| 4 | 0:45–0:55 | The raise fills; BscScan shows the Pool Launch, with Ghost Dividends in the vault slot and Flap's dividend slot beside it. | "The raise fills and Flap's Pool Launch creates the token. 30% of the tax goes to Flap's normal dividends, 70% to the Ghost Dividends vault." |
+| 5 | 0:55–1:10 | Vault panel, Public vault box: a few trades and "Tax this round" and "Next payout per note" rise. Then make a ghost key, save it, shield 2 notes. | "Public money: everyone sees the tax coming in and what each note gets next. Holders shield their tokens as notes to earn it." |
+| 6 | 1:10–1:25 | The round ends; BscScan shows the close sent by Flap Trigger Service, not by us. Point at the panel's Close round button. | "Automatic by default: Flap's Trigger Service closes every round by itself, with no bot to run. And if it's ever late, anyone can press Close round." |
+| 7 | 1:25–1:45 | Paste a fresh wallet, press Ghost claim. BscScan: a ring of notes, the fresh wallet paid, the relayer paying the gas. A second claim for the same note is refused. | "Private claim: the payout goes to a fresh wallet. The proof says one of these notes is mine, not which. Claiming twice is refused." |
 | 8 | 1:45–1:55 | "Claim automatically": sign the next rounds once; a later payout lands by itself. | "Or sign your next rounds once, and each payout arrives on its own." |
 | 9 | 1:55–2:05 | The fallback card: "If the relayer is down, claim straight from the vault." | "Permissionless by design: anyone can submit a claim or close a round, and nothing depends on our server." |
-| 10 | 2:05–2:15 | Repo page and the preview link. | "Ghost Bond: holders get paid without being tracked, and the dev backs their honesty with real money. Built on Flap." |
+| 10 | 2:05–2:15 | Repo page and the preview link. | "Ghost Bond: public money, private claim. The dev has BNB at stake, and nobody can block a payout. Built on Flap." |
 
 ## Before recording
 

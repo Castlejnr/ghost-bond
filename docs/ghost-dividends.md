@@ -1,12 +1,12 @@
 # Ghost Dividends — private tax dividends for every holder
 
-_Ghost Bond is a Flap launch where holders get paid without being tracked, and the dev backs their honesty with real money without revealing who they are. This page covers the holder side; the dev side is in [sealed-dev-bond.md](sealed-dev-bond.md)._
+_Ghost Bond: public money, private claim. The tax goes to a public vault anyone can check, holders claim to a fresh wallet without showing which note is theirs, and the dev puts real BNB behind the launch. This page covers the holder side; the dev side is in [sealed-dev-bond.md](sealed-dev-bond.md)._
 
 ## Flap's favourite feature, now private
 
 Holder dividends are what Flap tokens use most: in Q3 about $56M of token tax went to dividends, roughly twice what went to marketing wallets. Ghost Dividends keeps Flap's own dividends and adds a private lane next to them.
 
-**One line:** private Vault claims for every holder: a Flap vault that turns a token's trading tax into BNB dividends that every holder can collect to a brand-new wallet, with a zero-knowledge ring proof, so nobody can tell which holder each payout belongs to.
+**One line:** private Vault claims for every holder: a Flap vault that turns a token's trading tax into BNB dividends that every holder can collect to a brand-new wallet, with a zero-knowledge ring proof. The money is public; only who claims is private.
 
 ## Flap bonus items covered
 
@@ -57,7 +57,7 @@ Payout wallets never need BNB first: the claim fixes a relayer fee, any relayer 
 
 Automatic claims trade a little privacy for convenience: every round you sign pays the same wallet, so those rounds can be linked to each other (not to your notes). Use separate payout wallets per batch if that matters to you.
 
-The anonymity set per claim is the ring (all eligible notes up to 16, otherwise 15 random decoys plus your own). This is the honest weak spot: with only a few holders shielded, a claim hides among only a few notes, so the panel shows each ring as strong, fair or weak before you sign. Fixed note sizes mean every claim in an epoch pays the same amount, so amounts don't give holders away.
+The hiding place for each claim is its ring (all eligible notes up to 16, otherwise 15 random decoys plus your own). This is the honest weak spot: with only a few holders shielded, a claim hides among only a few notes, so the panel shows each ring as strong, fair or weak before you sign. Fixed note sizes mean every claim in an epoch pays the same amount, so amounts don't give holders away.
 
 ## The split, and who gets what
 
