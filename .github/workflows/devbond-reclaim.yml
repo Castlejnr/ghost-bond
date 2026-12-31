@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "probe, providers (legacy configs; handle = comma-separated ids), builder (x.com catalog; handle = search term), version (handle = id@x.y.z,...), xweb (grep x.com web bundle; handle = op names), or primus (read-only: BNB ZKID gateway providers, Primus attestors on chain 97 and reachability)"
+        description: "probe, providers (legacy configs; handle = comma-separated ids), builder (x.com catalog; handle = search term), version (handle = id@x.y.z,...), xweb (grep x.com web bundle; handle = op names), session (POST the live relayer's reclaim-session for wallet = handle; prints status and the error text only), or primus (read-only: BNB ZKID gateway providers, Primus attestors on chain 97 and reachability)"
         required: true
         default: probe
       handle:
@@ -29,6 +29,16 @@ jobs:
       run:
         working-directory: devbond/reclaim
     steps:
+      - name: Live session route
+        if: inputs.mode == 'session'
+        working-directory: .
+        env:
+          CREATOR: ${{ inputs.handle }}
+        run: |
+          body=$(curl -s -m 60 -o /tmp/r.json -w '%{http_code}' -X POST https://ghostbond.vercel.app/api/reclaim-session \
+            -H 'content-type: application/json' --data "{\"creator\":\"$CREATOR\"}")
+          echo "status $body"
+          jq -c '{error, hasSession: (.sessionId != null), hasUrl: (.verificationUrl != null), urlHost: ((.verificationUrl // "") | split("/")[2])}' /tmp/r.json || head -c 300 /tmp/r.json
       - name: Provider configs
         if: inputs.mode == 'providers'
         working-directory: .
