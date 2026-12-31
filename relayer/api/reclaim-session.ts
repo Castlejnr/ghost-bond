@@ -4,6 +4,15 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { builder, reclaimEnv } from "./_reclaim";
 
+// Reclaim only opens sessions for an org with a callback subscription. Ours is pull delivery (the dev's page fetches
+// its own result), and the call returns the existing one if it's already there, so make sure of it once per instance.
+let pullReady = false;
+async function ensurePull(secret: string) {
+  if (pullReady) return;
+  await builder(secret, "POST", "/verifications/callback-subscriptions", { deliveryMode: "pull" });
+  pullReady = true;
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader("cache-control", "no-store");
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
@@ -12,6 +21,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const creator = String((req.body ?? {}).creator ?? "");
   if (!/^0x[0-9a-fA-F]{40}$/.test(creator)) return res.status(400).json({ error: "creator must be a wallet address" });
   try {
+    await ensurePull(env.secret);
     const s = await builder(env.secret, "POST", "/verifications/sessions", {
       providers: [{ providerId: env.providerId, ...(env.version ? { version: env.version } : {}) }],
       context: { contextAddress: creator.toLowerCase(), contextMessage: "sealed-dev-bond" },

@@ -163,7 +163,10 @@ $("start-x").addEventListener("click", async () => {
   $("start-x").disabled = true;
   try {
     const r = await fetch("/api/reclaim-session", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ creator: state.creator }) });
-    if (!r.ok) throw new Error(r.status === 503 ? "The X check isn't set up on this server yet." : `Couldn't start the check (${r.status}).`);
+    if (!r.ok) {
+      const why = (await r.json().catch(() => ({})))?.error;
+      throw new Error(r.status === 503 && !why ? "The X check isn't set up on this server yet." : `Couldn't start the check (${r.status})${why ? `: ${why}` : "."}`);
+    }
     const { sessionId, verificationUrl } = await r.json();
     sessionStorage.setItem("sealed-bond-x-session", JSON.stringify({ sessionId, verificationUrl, creator: state.creator }));
     await runX(sessionId, verificationUrl);
