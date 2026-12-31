@@ -4,14 +4,10 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { builder, reclaimEnv } from "./_reclaim";
 
-// Reclaim only opens sessions for an org with a callback subscription. Ours is pull delivery (the dev's page fetches
-// its own result), and the call returns the existing one if it's already there, so make sure of it once per instance.
-let pullReady = false;
-async function ensurePull(secret: string) {
-  if (pullReady) return;
-  await builder(secret, "POST", "/verifications/callback-subscriptions", { deliveryMode: "pull" });
-  pullReady = true;
-}
+// Reclaim only opens sessions for an org with an active callback subscription. Ours is pull delivery (the dev's page
+// fetches its own result). Registering returns the existing one if it's there, and a pull subscription can lapse when
+// nobody has fetched from it lately, so register before every session (one small call).
+const ensurePull = (secret: string) => builder(secret, "POST", "/verifications/callback-subscriptions", { deliveryMode: "pull" });
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader("cache-control", "no-store");
