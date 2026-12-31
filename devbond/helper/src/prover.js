@@ -11,8 +11,8 @@ export async function proveBond(circuit, inputs, onStage = () => {}) {
   const { witness } = await noir.execute(inputs);
   onStage("prove");
   const threads = typeof navigator !== "undefined" ? Math.min(navigator.hardwareConcurrency || 1, 8) : 4;
-  // the circuit has about 739k gates, so it needs 2^20 points (the browser default is 2^19)
-  const api = await Barretenberg.new({ threads: globalThis.crossOriginIsolated === false ? 1 : threads, srsSize: 2 ** 20 });
+  // the circuit has about 1.12M gates (the Reclaim Builder X claim is a longer preimage), so it needs 2^21 points
+  const api = await Barretenberg.new({ threads: globalThis.crossOriginIsolated === false ? 1 : threads, srsSize: 2 ** 21 });
   try {
     const backend = new UltraHonkBackend(circuit.bytecode, api);
     const p = await backend.generateProof(witness, { verifierTarget: "evm" });
