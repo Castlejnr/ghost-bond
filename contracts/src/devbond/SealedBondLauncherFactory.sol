@@ -41,6 +41,8 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
     address public immutable override triggerService;
     /// @notice Reclaim zkTLS attestor trusted for Ethos score attestations (zero = Ethos claims off).
     address public immutable override ethosAttestor;
+    /// @notice Signer of the bond helper's Sign in with X checks (no-post X proof); 0 turns that path off.
+    address public immutable override xCheckSigner;
     /// @notice X accounts revealed by broken bonds; every bond proof shows its account is not on it.
     address public immutable override burnList;
 
@@ -106,6 +108,7 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         address triggerService;
         address ethosAttestor;
         address burnList;
+        address xCheckSigner;
     }
 
     constructor(Deps memory d) {
@@ -125,6 +128,7 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         triggerService = d.triggerService;
         ethosAttestor = d.ethosAttestor;
         burnList = d.burnList;
+        xCheckSigner = d.xCheckSigner;
         beacon = address(new UpgradeableBeacon(address(this), address(new SealedBondLauncher())));
     }
 

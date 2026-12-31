@@ -46,11 +46,13 @@ string constant BOND_SUMMARY_EN =
 ///                     vault (private claims for shielded notes), the rest to Flap's own holder dividends in BNB.
 ///                     3000 .. 10000 (30% .. 100%); at 10000 the token has no Flap dividend slot.
 /// @param xSource      How the X account was proved: 0 = Flap X Verifier attestation of the dev's 8-word code
-///                     post; 1 = no post: a Reclaim zkTLS attestation of X's own API for the signed-in session.
-/// @param xTimestamp   xSource 1 only: time (ms) of that Reclaim attestation, under 30 days old at creation.
-/// @param minFollowers xSource 1 only: a follower floor the account clears, proved from X's own data (the count
-///                     stays private). 0 for none.
-/// @param minPosts     xSource 1 only: a post-count floor, the same way.
+///                     post; 1 = no post: the bond helper's X check, signed after the dev approved Sign in with X
+///                     in X's own app (the helper reads the account once, signs only these values for the
+///                     launch wallet, revokes X's access and stores nothing).
+/// @param xTimestamp   xSource 1 only: time (ms) of that X check, under 30 days old at creation.
+/// @param minFollowers xSource 1 only: a follower floor the account clears (the count stays private). 0 for none.
+/// @param minPosts     xSource 1 only: 0, or 10 for the activity rule: 10+ own posts or replies in the 30 days
+///                     before the check, the newest within 7 days and the 10th newest 14+ days before it.
 /// @param revealOnBreak The dev's choice: true puts the X account itself on the line (an early exit must name it
 ///                     on-chain and burns it for future bonds) and is needed for the Trusted level. False: an
 ///                     early exit still costs the slash, the stake and every vouch and marks the sealed record
@@ -97,6 +99,7 @@ interface ISealedBondFactoryConfig {
     function triggerService() external view returns (address);
     function ethosAttestor() external view returns (address);
     function burnList() external view returns (address);
+    function xCheckSigner() external view returns (address);
 }
 
 interface IBurnListLite {
@@ -145,6 +148,21 @@ interface ISealedBondTier {
 ///   vouchers take it back plus `voucherRewardBps` of the dev's tokens, pro rata. Broken: it goes with the
 ///   dev's stake to the vault (holders). Vouchers share the dev's risk and reward.
 contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerReceiverLite {
+    /// @notice The activity rule's post count (see BondConfig.minPosts).
+    uint32 public constant ACTIVE_POSTS = 10;
+    /// @dev EIP-712 type of the bond helper's X check, and its domain (name "Ghost Bond X check", version 1, BNB testnet).
+    bytes32 internal constant XCHECK_TYPEHASH = keccak256(
+        "XCheck(address wallet,uint256 xId,bytes32 handleHash,uint32 followers,uint64 post1At,uint64 post10At,uint64 checkedAt)"
+    );
+    bytes32 internal constant XCHECK_DOMAIN = keccak256(
+        abi.encode(
+            keccak256("EIP712Domain(string name,string version,uint256 chainId)"),
+            keccak256("Ghost Bond X check"),
+            keccak256("1"),
+            uint256(97)
+        )
+    );
+
     using SafeTransferLib for address;
 
     enum Phase {
@@ -271,6 +289,8 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     error VouchClosed();
     error NothingToWithdraw();
     error EthosUnavailable();
+    /// @dev The factory has no X check signer.
+    error XCheckUnavailable();
     error EthosAttestationStale();
     error UnknownBurnedRoot();
 
@@ -359,30 +379,43 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         uint16 ethosMin = c.ethosMinScore;
         uint64 ethosTs = c.ethosTimestamp;
         if (xIdMax_ > maxXIdForMinAge()) revert AccountTooNew();
-        if (c.xSource > 1 || (c.xSource == 0 && (c.xTimestamp != 0 || c.minFollowers != 0 || c.minPosts != 0))) {
+        if (
+            c.xSource > 1 || (c.xSource == 0 && (c.xTimestamp != 0 || c.minFollowers != 0 || c.minPosts != 0))
+                || (c.minPosts != 0 && c.minPosts != ACTIVE_POSTS)
+        ) {
             revert InvalidConfig();
         }
         ISealedBondFactoryConfig cfg = _cfg();
-        address oracle = IXGeneralVerifier(cfg.xVerifier()).oracleKey();
-        if (oracle == address(0)) revert OracleMismatch();
+        // the signer and the EIP-712 domain/type the circuit checks: Flap's X Verifier for the post path, the bond
+        // helper's Sign in with X check for the no-post path
+        address signer;
+        bytes32 d;
+        bytes32 t;
+        if (c.xSource == 1) {
+            signer = cfg.xCheckSigner();
+            if (signer == address(0)) revert XCheckUnavailable();
+            d = XCHECK_DOMAIN;
+            t = XCHECK_TYPEHASH;
+        } else {
+            signer = IXGeneralVerifier(cfg.xVerifier()).oracleKey();
+            if (signer == address(0)) revert OracleMismatch();
+            d = cfg.attestDomain();
+            t = cfg.attestTypeHash();
+        }
         bytes32[] memory pi = new bytes32[](18);
-        bytes32 d = cfg.attestDomain();
-        bytes32 t = cfg.attestTypeHash();
         pi[0] = bytes32(c.commitment);
         pi[1] = bytes32(uint256(uint160(creator)));
         pi[2] = bytes32(uint256(d) >> 128);
         pi[3] = bytes32(uint256(d) & type(uint128).max);
         pi[4] = bytes32(uint256(t) >> 128);
         pi[5] = bytes32(uint256(t) & type(uint128).max);
-        pi[6] = bytes32(uint256(uint160(oracle)));
+        pi[6] = bytes32(uint256(uint160(signer)));
         pi[7] = bytes32(xIdMax_);
         pi[8] = bytes32(c.repId);
-        if (ethosMin > 0 || c.xSource == 1) {
+        if (ethosMin > 0) {
             address att = cfg.ethosAttestor();
             if (att == address(0)) revert EthosUnavailable();
             pi[11] = bytes32(uint256(uint160(att)));
-        }
-        if (ethosMin > 0) {
             _fresh(ethosTs);
             pi[9] = bytes32(uint256(1));
             pi[10] = bytes32(uint256(ethosMin));
@@ -704,7 +737,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     /// @notice 0 none, 3 Bonded, 2 Backed, 1 Proven team (1 is the highest, as in team-ranking tiers).
     ///         Tier 3: a BNB stake and a lock of at least 30 days.
     ///         Tier 2: tier 3, plus an account at least a year old, a record never broken, a stake of at least
-    ///                 0.5 BNB, and either the follower and post floors (100 each) or an Ethos floor of 1200.
+    ///                 0.5 BNB, and either 100+ followers with the activity rule, or an Ethos floor of 1200.
     ///                 Followers never decide on their own: every other rule must pass too.
     ///         Tier 1: tier 2, plus the X account on the line, a Proven or Trusted record, a stake of at least
     ///                 1 BNB and a lock of at least 90 days.
@@ -712,7 +745,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         if (bondedStake == 0 || lockDuration < 30 days) return 0;
         uint8 rec = ISealedBondTier(factory).tierOf(repId);
         bool aged = xIdMax <= _maxXIdForAge(ONE_YEAR);
-        bool account = (minFollowers >= 100 && minPosts >= 100) || ethosMinScore >= 1200;
+        bool account = (minFollowers >= 100 && minPosts >= ACTIVE_POSTS) || ethosMinScore >= 1200;
         if (!aged || rec == 3 || bondedStake < 0.5 ether || !account) return 3;
         if (!revealOnBreak || (rec != 1 && rec != 2) || bondedStake < 1 ether || lockDuration < 90 days) return 2;
         return 1;

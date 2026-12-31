@@ -21,7 +21,8 @@
   "ethosTimestamp": "1797900000000",
   "xSessionTimestamp": "1797910000000",
   "minFollowers": 1000,
-  "minPosts": 500,
+  "minPosts": 10,
+  "xChecker": "0x7564105E977516C53bE337314c7E53838967bDaC",
   "burnTag": "362554398085070371934740836194036219",
   "accountHash": "0x1995ad18d53570c8e41e55cc6de7034b6e9cc0bbe02bab207bc9737ed30e1632"
 }

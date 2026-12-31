@@ -87,7 +87,8 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
                 ghostVaultFactory: ghost,
                 triggerService: withTrigger && TRIGGER_TESTNET.code.length > 0 ? TRIGGER_TESTNET : address(0),
                 ethosAttestor: address(0),
-                burnList: address(burnList)
+                burnList: address(burnList),
+                xCheckSigner: address(0)
             })
         );
         burnList.bind(address(factory));

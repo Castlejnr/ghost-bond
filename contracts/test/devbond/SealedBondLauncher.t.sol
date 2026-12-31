@@ -41,6 +41,18 @@ contract SealedBondLauncherTest is Test {
     uint256 xIdMax;
     uint256 repId;
     address ethosAttestor;
+    address xChecker;
+    bytes32 constant XCHECK_TYPEHASH = keccak256(
+        "XCheck(address wallet,uint256 xId,bytes32 handleHash,uint32 followers,uint64 post1At,uint64 post10At,uint64 checkedAt)"
+    );
+    bytes32 constant XCHECK_DOMAIN = keccak256(
+        abi.encode(
+            keccak256("EIP712Domain(string name,string version,uint256 chainId)"),
+            keccak256("Ghost Bond X check"),
+            keccak256("1"),
+            uint256(97)
+        )
+    );
     uint16 ethosMin;
     uint64 ethosTs;
     uint64 xsTs;
@@ -59,6 +71,7 @@ contract SealedBondLauncherTest is Test {
         xIdMax = vm.parseUint(j.readString(".xIdMax"));
         repId = uint256(j.readBytes32(".repId"));
         ethosAttestor = j.readAddress(".ethosAttestor");
+        xChecker = j.readAddress(".xChecker");
         ethosMin = uint16(j.readUint(".ethosMinScore"));
         ethosTs = uint64(vm.parseUint(j.readString(".ethosTimestamp")));
         burnedRootVec = uint256(j.readBytes32(".burnedRoot"));
@@ -101,7 +114,8 @@ contract SealedBondLauncherTest is Test {
                 ghostVaultFactory: ghost,
                 triggerService: trigger_,
                 ethosAttestor: ethosAttestor,
-                burnList: address(burnList)
+                burnList: address(burnList),
+                xCheckSigner: xChecker
             })
         );
         burnList.bind(address(f));
@@ -838,17 +852,15 @@ contract SealedBondLauncherTest is Test {
         c.xSource = 1;
         c.xTimestamp = xsTs;
         bytes32[] memory pi = new bytes32[](18);
-        bytes32 d = MockXVerifier(XVERIFIER).domainSeparator();
         pi[0] = bytes32(commitment);
         pi[1] = bytes32(uint256(uint160(creator)));
-        pi[2] = bytes32(uint256(d) >> 128);
-        pi[3] = bytes32(uint256(d) & type(uint128).max);
-        pi[4] = bytes32(uint256(TYPEHASH) >> 128);
-        pi[5] = bytes32(uint256(TYPEHASH) & type(uint128).max);
-        pi[6] = bytes32(uint256(uint160(MockXVerifier(XVERIFIER).oracleKey())));
+        pi[2] = bytes32(uint256(XCHECK_DOMAIN) >> 128);
+        pi[3] = bytes32(uint256(XCHECK_DOMAIN) & type(uint128).max);
+        pi[4] = bytes32(uint256(XCHECK_TYPEHASH) >> 128);
+        pi[5] = bytes32(uint256(XCHECK_TYPEHASH) & type(uint128).max);
+        pi[6] = bytes32(uint256(uint160(xChecker)));
         pi[7] = bytes32(xIdMax);
         pi[8] = bytes32(repId);
-        pi[11] = bytes32(uint256(uint160(ethosAttestor)));
         pi[13] = bytes32(burnList.root());
         pi[14] = bytes32(uint256(1));
         pi[15] = bytes32(uint256(xsTs));
@@ -888,17 +900,15 @@ contract SealedBondLauncherTest is Test {
         c.lockDuration = lock;
         c.revealOnBreak = reveal;
         bytes32[] memory pi = new bytes32[](18);
-        bytes32 d = MockXVerifier(XVERIFIER).domainSeparator();
         pi[0] = bytes32(commitment);
         pi[1] = bytes32(uint256(uint160(creator)));
-        pi[2] = bytes32(uint256(d) >> 128);
-        pi[3] = bytes32(uint256(d) & type(uint128).max);
-        pi[4] = bytes32(uint256(TYPEHASH) >> 128);
-        pi[5] = bytes32(uint256(TYPEHASH) & type(uint128).max);
-        pi[6] = bytes32(uint256(uint160(MockXVerifier(XVERIFIER).oracleKey())));
+        pi[2] = bytes32(uint256(XCHECK_DOMAIN) >> 128);
+        pi[3] = bytes32(uint256(XCHECK_DOMAIN) & type(uint128).max);
+        pi[4] = bytes32(uint256(XCHECK_TYPEHASH) >> 128);
+        pi[5] = bytes32(uint256(XCHECK_TYPEHASH) & type(uint128).max);
+        pi[6] = bytes32(uint256(uint160(xChecker)));
         pi[7] = bytes32(xIdMax);
         pi[8] = bytes32(repId);
-        pi[11] = bytes32(uint256(uint160(ethosAttestor)));
         pi[13] = bytes32(burnList.root());
         pi[14] = bytes32(uint256(1));
         pi[15] = bytes32(uint256(xsTs));
@@ -913,12 +923,12 @@ contract SealedBondLauncherTest is Test {
     }
 
     function test_accountFloors_shownAndPacked() public {
-        SealedBondLauncher l = _noPostLauncher(keccak256("af1"), 1000, 500, 1 ether, 30 days, false);
+        SealedBondLauncher l = _noPostLauncher(keccak256("af1"), 1000, 10, 1 ether, 30 days, false);
         assertEq(l.minFollowers(), 1000);
-        assertEq(l.minPosts(), 500);
+        assertEq(l.minPosts(), 10);
         uint256 t = l.timeline();
         assertEq((t >> 179) & type(uint32).max, 1000);
-        assertEq((t >> 211) & type(uint16).max, 500);
+        assertEq((t >> 211) & type(uint16).max, 10);
         assertEq(l.checkedAt(), xsTs / 1000, "checked when Reclaim attested");
         assertEq((t >> 227), (uint256(xsTs) / 1000 - 1_704_067_200) / 1 days);
         // floors can't be claimed on the post path, which can't see the counts
@@ -932,17 +942,19 @@ contract SealedBondLauncherTest is Test {
 
     function test_bondTier_everyRuleMustPass() public {
         // Tier 2: aged account, floors met, 1 BNB stake, never broken; not on the line, so not Tier 1
-        SealedBondLauncher l = _noPostLauncher(keccak256("t2"), 1000, 500, 1 ether, 30 days, false);
+        SealedBondLauncher l = _noPostLauncher(keccak256("t2"), 1000, 10, 1 ether, 30 days, false);
         assertEq(l.bondTier(), 2);
         assertEq((l.timeline() >> 177) & 3, 2);
         // followers alone never lift the tier: a small stake keeps it at 3
-        assertEq(_noPostLauncher(keccak256("t3a"), 100_000, 100_000, 0.1 ether, 30 days, false).bondTier(), 3);
+        assertEq(_noPostLauncher(keccak256("t3a"), 100_000, 10, 0.1 ether, 30 days, false).bondTier(), 3);
+        // not active (no activity floor): 3
+        assertEq(_noPostLauncher(keccak256("t3c"), 1000, 0, 1 ether, 30 days, false).bondTier(), 3);
         // floors too low: 3
-        assertEq(_noPostLauncher(keccak256("t3b"), 50, 500, 1 ether, 30 days, false).bondTier(), 3);
+        assertEq(_noPostLauncher(keccak256("t3b"), 50, 10, 1 ether, 30 days, false).bondTier(), 3);
         // no stake: no tier
-        assertEq(_noPostLauncher(keccak256("t0"), 1000, 500, 0, 30 days, false).bondTier(), 0);
+        assertEq(_noPostLauncher(keccak256("t0"), 1000, 10, 0, 30 days, false).bondTier(), 0);
         // on the line, 90-day lock, but a New record: still 2
-        SealedBondLauncher l1 = _noPostLauncher(keccak256("t1"), 1000, 500, 1 ether, 90 days, true);
+        SealedBondLauncher l1 = _noPostLauncher(keccak256("t1"), 1000, 10, 1 ether, 90 days, true);
         assertEq(l1.bondTier(), 2);
         // with a Proven record it reaches 1
         vm.mockCall(address(factory), abi.encodeWithSelector(factory.tierOf.selector, repId), abi.encode(uint8(1)));

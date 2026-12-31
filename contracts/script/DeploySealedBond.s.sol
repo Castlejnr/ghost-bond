@@ -58,7 +58,8 @@ contract DeploySealedBond is Script, BondVerifierLoader {
                 ghostVaultFactory: ghost,
                 triggerService: trigger,
                 ethosAttestor: vm.envOr("ETHOS_ATTESTOR", RECLAIM_ATTESTOR),
-                burnList: address(burnList)
+                burnList: address(burnList),
+                xCheckSigner: vm.envAddress("XCHECK_SIGNER")
             })
         );
         burnList.bind(address(factory));
