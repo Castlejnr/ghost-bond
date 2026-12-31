@@ -175,37 +175,46 @@ export async function ethosInputs(proof, handle, minScore) {
   return { attestor: r.attestor, timestamp: r.timestamp, score: Number(score), fields: { e_score: pad(utf8(score), 4), e_score_len: score.length, ...r.fields } };
 }
 
-/** Checks a Reclaim claim of X's verify_credentials for the signed-in session and builds circuit inputs.
- *  Returns the account it proves ({ xId, xHandle }) and the private witness. */
-export async function xSessionInputs(proof) {
-  const c = proof.claim ?? proof.claimData;
-  if (c.parameters !== canonical(XSESSION_PARAMS)) throw new Error("claim is not the circuit's X account request");
-  const r = await claimFields(proof, "s");
-  const ex = r.ctx.extractedParameters ?? {};
-  if (Object.keys(r.ctx).join() !== "extractedParameters,providerHash" || Object.keys(ex).join() !== "followers_count,id_str,screen_name,statuses_count") throw new Error("unexpected claim context");
-  const { id_str: idStr, screen_name: screen, followers_count: followers, statuses_count: posts } = ex;
-  if (!/^(0|[1-9][0-9]{0,9})$/.test(followers) || !/^(0|[1-9][0-9]{0,9})$/.test(posts)) throw new Error("bad followers_count / statuses_count");
-  if (!/^[1-9][0-9]{0,19}$/.test(idStr) || !/^[A-Za-z0-9_]{1,15}$/.test(screen)) throw new Error("bad id_str / screen_name");
+// No-post X proof: the bond helper's "Sign in with X" check (relayer/api/x-callback.ts). The dev approves read
+// access in X's own app; the helper reads the account once and signs only these values for the launch wallet.
+export const XCHECK_DOMAIN = { name: "Ghost Bond X check", version: "1", chainId: 97 };
+export const XCHECK_TYPES = {
+  XCheck: [
+    { name: "wallet", type: "address" }, { name: "xId", type: "uint256" }, { name: "handleHash", type: "bytes32" },
+    { name: "followers", type: "uint32" }, { name: "post1At", type: "uint64" }, { name: "post10At", type: "uint64" },
+    { name: "checkedAt", type: "uint64" },
+  ],
+};
+export const XCHECK_TYPEHASH = keccak256(toHex("XCheck(address wallet,uint256 xId,bytes32 handleHash,uint32 followers,uint64 post1At,uint64 post10At,uint64 checkedAt)"));
+export const XCHECK_DOMAIN_SEP = domainSeparator(XCHECK_DOMAIN);
+
+/** 10+ own posts or replies in the 30 days before the check, newest within 7 days, 10th newest 14+ days before it. */
+export const isActive = (c) => c.post10At > 0 && c.post1At <= c.checkedAt && c.post1At + 7 * 86400 >= c.checkedAt
+  && c.post10At + 30 * 86400 > c.checkedAt && c.post10At + 14 * 86400 <= c.post1At;
+
+/** Checks an X check signed by the bond helper for the launch wallet `creator`; returns the account and the signature parts. */
+export async function xSessionInputs(check, creator) {
+  const c = typeof check === "string" ? JSON.parse(check) : check;
+  if (c.v !== 1) throw new Error("not a Ghost Bond X check");
+  if (creator && c.wallet.toLowerCase() !== creator.toLowerCase()) throw new Error("this X check was made for another launch wallet");
+  if (!/^[a-z0-9_]{1,15}$/.test(c.handle) || !/^[1-9][0-9]{0,19}$/.test(String(c.xId))) throw new Error("bad account in the X check");
+  const message = { wallet: getAddress(c.wallet), xId: BigInt(c.xId), handleHash: keccak256(toHex(c.handle)), followers: Number(c.followers),
+    post1At: BigInt(c.post1At), post10At: BigInt(c.post10At), checkedAt: BigInt(c.checkedAt) };
+  const hash = hashTypedData({ domain: XCHECK_DOMAIN, types: XCHECK_TYPES, primaryType: "XCheck", message });
+  const pk = hexToBytes(await recoverPublicKey({ hash, signature: c.sig })).slice(1);
+  const signer = getAddress(toHex(BigInt(keccak256(bytesToHex(pk))) & ((1n << 160n) - 1n), { size: 20 }));
+  if (signer !== getAddress(c.signer)) throw new Error("the X check's signature doesn't match its signer");
   return {
-    xId: BigInt(idStr), xHandle: screen.toLowerCase(), followers: Number(followers), posts: Number(posts),
-    attestor: r.attestor, timestamp: r.timestamp,
-    fields: {
-      s_screen: pad(utf8(screen), 15),
-      s_followers: pad(utf8(followers), 10), s_followers_len: followers.length,
-      s_posts: pad(utf8(posts), 10), s_posts_len: posts.length,
-      ...r.fields,
-    },
+    xId: BigInt(c.xId), xHandle: c.handle, followers: Number(c.followers), active: isActive(c), signer, pk, signature: c.sig,
+    timestamp: BigInt(c.checkedAt) * 1000n,
+    fields: { c_followers: Number(c.followers), c_post1: Number(c.post1At), c_post10: Number(c.post10At) },
   };
 }
 const CLAIM_EMPTY = (p) => ({
   [`${p}_owner`]: new Array(40).fill(0), [`${p}_provider_hash`]: new Array(64).fill(0), [`${p}_epoch`]: 0,
   [`${p}_signature`]: new Array(64).fill(0), [`${p}_pub_x`]: new Array(32).fill(0), [`${p}_pub_y`]: new Array(32).fill(0),
 });
-const XSESSION_EMPTY = {
-  s_screen: new Array(15).fill(0),
-  s_followers: [48, 0, 0, 0, 0, 0, 0, 0, 0, 0], s_followers_len: 1, s_posts: [48, 0, 0, 0, 0, 0, 0, 0, 0, 0], s_posts_len: 1,
-  ...CLAIM_EMPTY("s"),
-};
+const XSESSION_EMPTY = { c_followers: 0, c_post1: 0, c_post10: 0 };
 const ETHOS_EMPTY = { e_score: new Array(4).fill(0), e_score_len: 0, ...CLAIM_EMPTY("e") };
 
 // ── Burned list (must match circuits/sealed_bond/src/burned.nr and SealedBondBurnList) ───────────────────
@@ -262,9 +271,12 @@ export function splitHalves(hex32) {
 
 /** Prover.toml for the circuit. */
 export async function proverInputs({ secret, idSecret, attestation, signature, creator, domainSep, typeHash = XGENERAL_TYPEHASH, xIdMax, ethos = null, minScore = 0, burned = BURN_EMPTY_WITNESS, xSession = null, oracle = null, minFollowers = 0, minPosts = 0 }) {
-  const xs = xSession ? await xSessionInputs(xSession) : null;
-  if (!xs && (minFollowers || minPosts)) throw new Error("follower and post floors need the no-post proof (--x-session)");
-  if (xs && (xs.followers < minFollowers || xs.posts < minPosts)) throw new Error(`the account has ${xs.followers} followers and ${xs.posts} posts, below the floors asked for`);
+  const xs = xSession ? await xSessionInputs(xSession, creator) : null;
+  if (!xs && (minFollowers || minPosts)) throw new Error("follower and activity floors need the X check (--x-session)");
+  if (xs && xs.followers < minFollowers) throw new Error(`the account has ${xs.followers} followers, below the floor asked for`);
+  if (minPosts !== 0 && minPosts !== 10) throw new Error("the activity floor is 0 or 10");
+  if (xs && minPosts && !xs.active) throw new Error("the account doesn't meet the activity rule (10 own posts in 30 days, spread over 14+ days, newest within 7)");
+  if (xs) { domainSep = XCHECK_DOMAIN_SEP; typeHash = XCHECK_TYPEHASH; }
   const a = xs ? { tweetId: 0n, xHandle: xs.xHandle, xId: xs.xId, substring: "" } : attestation;
   if (!xs && a.substring !== bondCode(idSecret)) throw new Error("attested code is not this bond identity's 8 words");
   if (a.xHandle !== a.xHandle.toLowerCase()) throw new Error("handle must be lowercase");
@@ -272,15 +284,14 @@ export async function proverInputs({ secret, idSecret, attestation, signature, c
   if (hb.length < 1 || hb.length > HANDLE_MAX) throw new Error("handle length");
   if (BigInt(a.xId) >= BigInt(xIdMax)) throw new Error("account is newer than the age bound");
   const digest = xs ? null : attestationDigest(domainSep, a, typeHash);
-  const pk = xs ? new Uint8Array(64) : hexToBytes(await recoverPublicKey({ hash: digest, signature })).slice(1); // drop 0x04
-  const sig = xs ? new Uint8Array(64) : hexToBytes(signature);
+  const pk = xs ? xs.pk : hexToBytes(await recoverPublicKey({ hash: digest, signature })).slice(1); // drop 0x04
+  const sig = hexToBytes(xs ? xs.signature : signature);
   let r = sig.slice(0, 32);
   let sBig = BigInt(bytesToHex(sig.slice(32, 64)));
   if (sBig > SECP_N / 2n) sBig = SECP_N - sBig; // circuit wants low-s; same signature validity
   const s = hexToBytes(toHex(sBig, { size: 32 }));
-  // no-post mode: the circuit ignores the oracle, but the Launcher still feeds the X Verifier's oracle key in
-  if (xs && !oracle) throw new Error("no-post mode needs the X Verifier's current oracle address");
-  const oracleAddr = xs ? BigInt(oracle) : BigInt(keccak256(bytesToHex(pk))) & ((1n << 160n) - 1n);
+  // the signer: Flap's X Verifier oracle for the post path, the bond helper's X check signer for the no-post path
+  const oracleAddr = BigInt(keccak256(bytesToHex(pk))) & ((1n << 160n) - 1n);
   const handle = new Array(HANDLE_MAX).fill(0);
   hb.forEach((b, i) => (handle[i] = b));
   const [dHi, dLo] = splitHalves(domainSep);
@@ -290,7 +301,6 @@ export async function proverInputs({ secret, idSecret, attestation, signature, c
   const repId = repIdOf(idSecret, a.xId);
   const arr = (u8) => "[" + Array.from(u8).map((x) => `"${x}"`).join(", ") + "]";
   const e = ethos ? await ethosInputs(ethos, a.xHandle, minScore) : null;
-  if (e && xs && e.attestor !== xs.attestor) throw new Error("Ethos and X account claims must come from the same Reclaim attestor");
   const ef = { ...(e ? e.fields : ETHOS_EMPTY), ...(xs ? xs.fields : XSESSION_EMPTY) };
   const eLines = Object.entries(ef).map(([k, v]) => (Array.isArray(v) ? `${k} = ${arr(v)}` : `${k} = "${v}"`));
   const toml = [
@@ -320,7 +330,7 @@ export async function proverInputs({ secret, idSecret, attestation, signature, c
     `rep_id = "${repId}"`,
     `ethos_on = "${e ? 1 : 0}"`,
     `min_score = "${e ? BigInt(minScore) : 0n}"`,
-    `ethos_attestor = "${e ? e.attestor : xs ? xs.attestor : 0n}"`,
+    `ethos_attestor = "${e ? e.attestor : 0n}"`,
     `ethos_timestamp = "${e ? e.timestamp : 0n}"`,
     `burned_root = "${BigInt(burned.root)}"`,
     `x_source = "${xs ? 1 : 0}"`,
@@ -329,7 +339,7 @@ export async function proverInputs({ secret, idSecret, attestation, signature, c
     `min_posts = "${minPosts}"`,
   ].join("\n") + "\n";
   const ethosOut = e ? { minScore: Number(minScore), attestor: getAddress(toHex(e.attestor, { size: 20 })), timestamp: e.timestamp.toString() } : null;
-  const xOut = xs ? { attestor: getAddress(toHex(xs.attestor, { size: 20 })), timestamp: xs.timestamp.toString(), xId: xs.xId, xHandle: xs.xHandle } : null;
+  const xOut = xs ? { signer: xs.signer, timestamp: xs.timestamp.toString(), xId: xs.xId, xHandle: xs.xHandle, active: xs.active, followers: xs.followers } : null;
   return { toml, inputs: tomlToInputs(toml), commitment, repId, ethos: ethosOut, xSession: xOut, burnedRoot: toHex(BigInt(burned.root), { size: 32 }), oracleAddr: getAddress(toHex(oracleAddr, { size: 20 })), digest };
 }
 

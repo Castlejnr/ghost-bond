@@ -127,7 +127,8 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
                 ghostVaultFactory: address(0),
                 triggerService: address(0),
                 ethosAttestor: j.readAddress(".ethosAttestor"),
-                burnList: address(bl)
+                burnList: address(bl),
+                xCheckSigner: j.readAddress(".xChecker")
             })
         );
         bl.bind(address(f));

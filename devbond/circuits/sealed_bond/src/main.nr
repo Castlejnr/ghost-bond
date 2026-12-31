@@ -27,6 +27,7 @@
 // with XGeneralVerifier.verify() and recomputes `commitment` from (secret, xId, creator).
 
 use keccak256::keccak256;
+use crate::ethos::address_of;
 mod ethos;
 mod words;
 mod reclaim;
@@ -163,6 +164,47 @@ pub fn rep_id_of(id_secret: [u8; 32], x_id: u128) -> Field {
     top31(keccak256(pre, 48))
 }
 
+/// EIP-712 digest of XCheck(address wallet,uint256 xId,bytes32 handleHash,uint32 followers,uint64 post1At,
+/// uint64 post10At,uint64 checkedAt) under the given domain separator and type hash.
+pub fn xcheck_digest(
+    domain: [u8; 32],
+    type_hash: [u8; 32],
+    wallet: Field,
+    x_id: u128,
+    handle_hash: [u8; 32],
+    followers: u32,
+    post1: u64,
+    post10: u64,
+    checked: u64,
+) -> [u8; 32] {
+    let w: [u8; 32] = wallet.to_be_bytes();
+    let x = u128_to_32(x_id);
+    let f = u128_to_32(followers as u128);
+    let p1 = u128_to_32(post1 as u128);
+    let p10 = u128_to_32(post10 as u128);
+    let c = u128_to_32(checked as u128);
+    let mut s = [0 as u8; 256];
+    for i in 0..32 {
+        s[i] = type_hash[i];
+        s[32 + i] = w[i];
+        s[64 + i] = x[i];
+        s[96 + i] = handle_hash[i];
+        s[128 + i] = f[i];
+        s[160 + i] = p1[i];
+        s[192 + i] = p10[i];
+        s[224 + i] = c[i];
+    }
+    let struct_hash = keccak256(s, 256);
+    let mut d = [0 as u8; 66];
+    d[0] = 0x19;
+    d[1] = 0x01;
+    for i in 0..32 {
+        d[2 + i] = domain[i];
+        d[34 + i] = struct_hash[i];
+    }
+    keccak256(d, 66)
+}
+
 pub fn eip712_digest(
     domain: [u8; 32],
     type_hash: [u8; 32],
@@ -216,17 +258,10 @@ fn main(
     e_signature: [u8; 64],
     e_pub_x: [u8; 32],
     e_pub_y: [u8; 32],
-    s_screen: [u8; 15],
-    s_followers: [u8; 10],
-    s_followers_len: u32,
-    s_posts: [u8; 10],
-    s_posts_len: u32,
-    s_provider_hash: [u8; 64],
-    s_owner: [u8; 40],
-    s_epoch: u32,
-    s_signature: [u8; 64],
-    s_pub_x: [u8; 32],
-    s_pub_y: [u8; 32],
+    // private: the X check (x_source = 1), signed by the bond helper's signer after the dev's Sign in with X
+    c_followers: u32,
+    c_post1: u64,
+    c_post10: u64,
     b_low_value: Field,
     b_low_next_index: Field,
     b_low_next_value: Field,
@@ -268,27 +303,33 @@ fn main(
     min_followers.assert_max_bit_size::<32>();
     min_posts.assert_max_bit_size::<32>();
     if x_source == 1 {
-        // no post: a Reclaim attestor signed X's own answer for the signed-in account
-        let (att, nf, np) = reclaim::x_claim(
+        // no post: the bond helper read the account after the dev approved Sign in with X in X's own app, and
+        // signed (EIP-712, domain and type in domain_hi..type_lo, signer in oracle_addr) only these values,
+        // tied to the launch wallet
+        let t = seconds_of(x_timestamp);
+        let digest = xcheck_digest(
+            halves_to_32(domain_hi, domain_lo),
+            halves_to_32(type_hi, type_lo),
+            creator,
             x_id,
-            handle,
-            handle_len,
-            s_screen,
-            s_followers,
-            s_followers_len,
-            s_posts,
-            s_posts_len,
-            s_provider_hash,
-            s_owner,
-            seconds_of(x_timestamp),
-            s_epoch,
-            s_signature,
-            s_pub_x,
-            s_pub_y,
+            keccak256(handle, handle_len),
+            c_followers,
+            c_post1,
+            c_post10,
+            t,
         );
-        assert(nf >= min_followers as u64);
-        assert(np >= min_posts as u64);
-        assert(att == ethos_attestor); // the factory's Reclaim attestor, also used for Ethos
+        assert(std::ecdsa_secp256k1::verify_signature(oracle_pub_x, oracle_pub_y, signature, digest));
+        assert(address_of(oracle_pub_x, oracle_pub_y) == oracle_addr);
+        assert(c_followers >= min_followers as u32);
+        // activity: 10+ own posts or replies in the 30 days before the check, the newest in the last 7 days and
+        // the 10th newest at least 14 days before it (a burst right before the check doesn't pass)
+        assert((min_posts == 0) | (min_posts == 10));
+        if min_posts == 10 {
+            assert(c_post1 <= t);
+            assert(c_post1 + 7 * 86400 >= t);
+            assert(c_post10 + 30 * 86400 > t);
+            assert(c_post10 + 14 * 86400 <= c_post1);
+        }
     } else {
         assert(x_timestamp == 0);
         // the post path can't see follower or post counts
@@ -411,9 +452,6 @@ fn ethos_check(
     } else {
         assert(min_score == 0);
         assert(ethos_timestamp == 0);
-        // the Reclaim attestor input is also the no-post X proof's attestor
-        if x_source == 0 {
-            assert(ethos_attestor == 0);
-        }
+        assert(ethos_attestor == 0);
     }
 }

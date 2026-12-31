@@ -3,8 +3,9 @@
 // JSON vector the contract tests read.
 import { privateKeyToAccount, sign } from "viem/accounts";
 import { writeFileSync, readFileSync } from "node:fs";
+import { keccak256, toHex } from "viem";
 import {
-  XGENERAL_TYPES, burnTagOf, accountHashOf, bondCode, domainSeparator, proverInputs, dateToXIdBound, canonical, ethosParams, XSESSION_PARAMS, reclaimSignedText,
+  XGENERAL_TYPES, burnTagOf, accountHashOf, bondCode, domainSeparator, proverInputs, dateToXIdBound, canonical, ethosParams, reclaimSignedText, XCHECK_DOMAIN, XCHECK_TYPES,
 } from "./lib.mjs";
 
 const oracle = privateKeyToAccount("0x" + "11".repeat(32));
@@ -41,8 +42,13 @@ writeFileSync(out, r.toml);
 // Stand-in no-post X proof: Reclaim claim of X's verify_credentials for the signed-in session. The screen
 // name keeps X's own capitals; the circuit lowercases it to compare with the bonded handle.
 const xTimestamp = 1797910000;
-const xSession = await reclaimClaim(canonical(XSESSION_PARAMS), { followers_count: "1250", id_str: attestation.xId.toString(), screen_name: "FlapDev_Test", statuses_count: "3400" }, xTimestamp);
-const rx = await proverInputs({ ...base, attestation: null, signature: null, xSession, oracle: oracle.address, minFollowers: 1000, minPosts: 500, ethos, minScore });
+// Stand-in X check (as the bond helper signs after Sign in with X): 1250 followers, active (newest post 2 days
+// before the check, 10th newest 20 days before it).
+const xChecker = privateKeyToAccount("0x" + "44".repeat(32));
+const xc = { wallet: creator, xId: attestation.xId, handle: attestation.xHandle, followers: 1250, post1At: xTimestamp - 2 * 86400, post10At: xTimestamp - 20 * 86400, checkedAt: xTimestamp };
+const xcSig = await xChecker.signTypedData({ domain: XCHECK_DOMAIN, types: XCHECK_TYPES, primaryType: "XCheck", message: { ...xc, xId: BigInt(xc.xId), handleHash: keccak256(toHex(xc.handle)), post1At: BigInt(xc.post1At), post10At: BigInt(xc.post10At), checkedAt: BigInt(xc.checkedAt) } });
+const xSession = { v: 1, ...xc, xId: xc.xId.toString(), signer: xChecker.address, sig: xcSig };
+const rx = await proverInputs({ ...base, attestation: null, signature: null, xSession, minFollowers: 1000, minPosts: 10, ethos, minScore });
 writeFileSync(out.replace(/Prover\.toml$/, "Prover_xsession.toml"), rx.toml);
 if (rx.commitment !== r.commitment) throw new Error("no-post path should seal the same account");
 
@@ -64,7 +70,7 @@ const vec = {
   signature, domainSep: domainSeparator(domain), xIdMax: xIdMax.toString(), commitment: hex32(r.commitment),
   idSecret, repId: hex32(r.repId), burnedRoot: r.burnedRoot,
   ethosAttestor: attestor.address, ethosMinScore: minScore, ethosTimestamp: String(ethosTimestamp * 1000),
-  xSessionTimestamp: String(xTimestamp * 1000), minFollowers: 1000, minPosts: 500,
+  xSessionTimestamp: String(xTimestamp * 1000), minFollowers: 1000, minPosts: 10, xChecker: xChecker.address,
   burnTag: burnTagOf(attestation.xId).toString(), accountHash: accountHashOf(attestation.xId, attestation.xHandle),
 };
 if (r.ethos.attestor !== attestor.address) throw new Error("attestor mismatch");
