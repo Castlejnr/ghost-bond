@@ -111,7 +111,8 @@ async function waitForResult(sessionId, run) {
     if (!r.ok) throw new Error(`Couldn't read the X check (${r.status}).`);
     const j = await r.json();
     if (j.status === "success") return j.result;
-    if (j.status !== "pending") throw new Error(`The X check ended: ${j.status}.`);
+    if (j.status === "success_no_payload") throw new Error("Reclaim finished the check but no longer has its result. Tap Get a new code and run it again.");
+    if (j.status !== "pending") throw new Error(`The X check ended (${j.status}). Tap Get a new code to run it again.`);
     await sleep(3000);
   }
   throw new Error("The X check timed out. Start it again.");

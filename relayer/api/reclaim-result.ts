@@ -24,9 +24,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(200).json({ ok: true });
     }
     const done = mine.find((e) => TERMINAL.has(e.event));
-    if (!done) return res.status(200).json({ status: "pending" });
-    if (done.event !== "verification_success") return res.status(200).json({ status: done.event.replace("verification_", "") });
-    return res.status(200).json({ status: "success", result: done.envelope?.data ?? null });
+    if (done) {
+      if (done.event !== "verification_success") return res.status(200).json({ status: done.event.replace("verification_", "") });
+      const envl = done.envelope ?? {};
+      return res.status(200).json({ status: "success", result: envl.data ?? envl.payload ?? envl.result ?? envl });
+    }
+    // No event waiting on the pull subscription (say the lease lapsed while the check ran): ask the session itself,
+    // and read its stored result, which Reclaim keeps for 7 days while it's undelivered.
+    const sess = await builder(env.secret, "GET", `/verifications/sessions/${session}`);
+    const st = String(sess?.status ?? "pending");
+    if (st === "pending") return res.status(200).json({ status: "pending" });
+    if (st !== "success") return res.status(200).json({ status: st });
+    const { items: stored = [] } = (await builder(env.secret, "GET", `/verifications/sessions/${session}/result`)) ?? {};
+    const hit = (stored as any[]).find((i) => i.event === "verification_success" && i.payload);
+    if (!hit) return res.status(200).json({ status: "success_no_payload" });
+    let result: unknown = hit.payload;
+    try { result = JSON.parse(hit.payload); } catch { /* an encrypted result stays a string */ }
+    return res.status(200).json({ status: "success", result });
   } catch (e: any) {
     return res.status(502).json({ error: String(e.message).slice(0, 200) });
   }
