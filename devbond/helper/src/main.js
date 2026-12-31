@@ -99,9 +99,14 @@ export function proofsOf(result) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function waitForResult(sessionId) {
+// each new check bumps this, so an older check's polling stops when the dev asks for a fresh code
+let xRun = 0;
+const SUPERSEDED = new Error("superseded");
+
+async function waitForResult(sessionId, run) {
   const until = Date.now() + 20 * 60 * 1000;
   while (Date.now() < until) {
+    if (run !== xRun) throw SUPERSEDED;
     const r = await fetch(`/api/reclaim-result?session=${sessionId}`, { cache: "no-store" });
     if (!r.ok) throw new Error(`Couldn't read the X check (${r.status}).`);
     const j = await r.json();
@@ -149,12 +154,18 @@ async function useX(result, sessionId) {
 }
 
 async function runX(sessionId, url) {
+  const run = ++xRun;
+  // the dev can always ask for a fresh code (say they left Reclaim's page and the old check ended)
+  $("start-x").textContent = "Get a new code";
+  $("start-x").disabled = false;
   if (url) {
     await QRCode.toCanvas($("qr"), url, { width: 240, margin: 0 });
     $("qr-link").href = url;
     $("qr-box").hidden = false;
   }
-  await useX(await waitForResult(sessionId), sessionId);
+  const result = await waitForResult(sessionId, run);
+  if (run !== xRun) throw SUPERSEDED;
+  await useX(result, sessionId);
 }
 
 $("start-x").addEventListener("click", async () => {
@@ -171,6 +182,7 @@ $("start-x").addEventListener("click", async () => {
     sessionStorage.setItem("sealed-bond-x-session", JSON.stringify({ sessionId, verificationUrl, creator: state.creator }));
     await runX(sessionId, verificationUrl);
   } catch (e) {
+    if (e === SUPERSEDED) return;
     $("qr-box").hidden = true;
     fail(e);
     $("start-x").disabled = false;
@@ -183,8 +195,7 @@ $("start-x").addEventListener("click", async () => {
   if (saved?.sessionId) queueMicrotask(() => {
     if (!state.creator) { $("creator").value = saved.creator; setCreator(saved.creator); }
     if (state.creator !== saved.creator) return;
-    $("start-x").disabled = true;
-    runX(saved.sessionId, saved.verificationUrl).catch((e) => { $("qr-box").hidden = true; fail(e); $("start-x").disabled = false; });
+    runX(saved.sessionId, saved.verificationUrl).catch((e) => { if (e === SUPERSEDED) return; $("qr-box").hidden = true; fail(e); $("start-x").disabled = false; });
   });
 }
 
