@@ -3,7 +3,7 @@
 // {session, ack: true} tells Reclaim the page has it, which deletes it there. Only the page knows the session id.
 // The proof inside is checked by the bond circuit (the attestor's signature), not trusted from here.
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { builder, isUuid, reclaimEnv } from "./_reclaim";
+import { builder, ensurePull, isUuid, reclaimEnv } from "./_reclaim";
 
 const TERMINAL = new Set(["verification_success", "verification_rejected", "verification_error", "verification_cancelled", "session_expired"]);
 
@@ -14,6 +14,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const session = req.method === "POST" ? (req.body ?? {}).session : req.query.session;
   if (!isUuid(session)) return res.status(400).json({ error: "session must be a session id" });
   try {
+    if (req.method !== "POST") await ensurePull(env.secret); // keep the lease live while the check is open
     const q = new URLSearchParams({ sessionId: session, pending: "true", limit: "20" });
     const { items = [] } = (await builder(env.secret, "GET", `/verifications/callback-events?${q}`)) ?? {};
     const mine = (items as any[]).filter((e) => e.sessionId === session);

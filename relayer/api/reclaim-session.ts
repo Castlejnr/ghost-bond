@@ -2,12 +2,7 @@
 // The session's context carries only the launch wallet, so a proof made for one launch wallet can't serve another.
 // Nothing is stored here: the dev's page keeps the session id and fetches the result itself (see reclaim-result).
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { builder, reclaimEnv } from "./_reclaim";
-
-// Reclaim only opens sessions for an org with an active callback subscription. Ours is pull delivery (the dev's page
-// fetches its own result). Registering returns the existing one if it's there, and a pull subscription can lapse when
-// nobody has fetched from it lately, so register before every session (one small call).
-const ensurePull = (secret: string) => builder(secret, "POST", "/verifications/callback-subscriptions", { deliveryMode: "pull" });
+import { builder, ensurePull, reclaimEnv } from "./_reclaim";
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader("cache-control", "no-store");

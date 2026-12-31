@@ -26,3 +26,9 @@ export async function builder(secret: string, method: string, path: string, body
 
 export const isUuid = (s: unknown): s is string =>
   typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+
+// Reclaim opens sessions, and stores their results for us, only while the org's pull subscription lease is live
+// (listenerExpiresAt). Repeating the create call renews it and returns the same subscription, so the session route
+// renews before opening a session and the result route renews on every poll while a dev's check is open.
+export const ensurePull = (secret: string) =>
+  builder(secret, "POST", "/verifications/callback-subscriptions", { deliveryMode: "pull" });
