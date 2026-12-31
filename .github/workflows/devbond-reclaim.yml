@@ -39,6 +39,11 @@ jobs:
             -H 'content-type: application/json' --data "{\"creator\":\"$CREATOR\"}")
           echo "status $body"
           jq -c '{error, hasSession: (.sessionId != null), hasUrl: (.verificationUrl != null), urlHost: ((.verificationUrl // "") | split("/")[2])}' /tmp/r.json || head -c 300 /tmp/r.json
+          sid=$(jq -r '.sessionId // empty' /tmp/r.json)
+          if [ -n "$sid" ]; then
+            code=$(curl -s -m 60 -o /tmp/p.json -w '%{http_code}' "https://ghostbond.vercel.app/api/reclaim-result?session=$sid")
+            echo "result poll $code"; jq -c '{status, error}' /tmp/p.json || head -c 300 /tmp/p.json
+          fi
       - name: Builder API spec
         if: inputs.mode == 'spec'
         working-directory: .
