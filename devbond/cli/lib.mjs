@@ -89,32 +89,35 @@ export const ethosParams = (handle) => ({
 
 // No-post X proof: X's own account endpoint for the signed-in session. The session cookies, CSRF token, bearer
 // token and browser user agent travel as Reclaim secret headers, so the public headers are empty.
-export const XSESSION_URL = "https://api.x.com/1.1/account/verify_credentials.json";
-export const XSESSION_PARAMS = {
-  body: "",
-  headers: {},
-  method: "GET",
-  responseMatches: [
-    { type: "regex", value: '"id_str":"(?<id_str>[0-9]+)"' },
-    { type: "regex", value: '"screen_name":"(?<screen_name>[A-Za-z0-9_]+)"' },
-    { type: "regex", value: '"followers_count":(?<followers_count>[0-9]+)' },
-    { type: "regex", value: '"statuses_count":(?<statuses_count>[0-9]+)' },
-  ],
-  responseRedactions: [
-    { regex: '"id_str":"[0-9]+"' },
-    { regex: '"screen_name":"[A-Za-z0-9_]+"' },
-    { regex: '"followers_count":[0-9]+' },
-    { regex: '"statuses_count":[0-9]+' },
-  ],
-  url: XSESSION_URL,
-};
+// No-post X proof (Reclaim Builder): our private provider in the Ghost Bond org reads X's Edit profile page
+// (x.com/settings/profile), which X serves only to the signed-in owner, and extracts the account's screen name,
+// numeric id and follower count. The claim's parameters and context carry a few values Reclaim's runtime fills in
+// (the user agent and other headers, a country hint, browser-runtime and TEE ids). The circuit keeps all of those
+// private and only checks that they can't break the JSON structure around them (no braces in the headers or the
+// runtime object, ids from a small character set), so the url, the regexes and the values it reads are ours.
+export const XSESSION_PROVIDER = { id: "a361821c-f92b-4169-b176-12b281e3ce05", version: "0.1.1" };
+export const XSESSION_URL = "https://x.com/settings/profile";
+// everything from the end of the extracted values to the end of the parameters: this provider version's regexes
+export const XSESSION_TAIL = "\"},\"responseMatches\":[{\"value\":\"name=\\\"author\\\" content=\\\"{{screen_name}}\\\"\",\"type\":\"contains\"},{\"value\":\"name=\\\"twitter:image\\\" content=\\\"https://pbs.twimg.com/profile_banners/{{id_str}}\",\"type\":\"contains\"},{\"value\":\"<span class=\\\"max-w-full text-subtext1 font-semibold text-primary\\\">{{followers_count}}</span>\",\"type\":\"contains\"}],\"responseRedactions\":[{\"regex\":\"name=\\\"author\\\"\\\\s*content=\\\"(?<screen_name>[A-Za-z0-9_-]+)\\\"\",\"xPath\":\"//meta[@name=\\\"author\\\"]\"},{\"regex\":\"name=\\\"twitter:image\\\"\\\\s*content=\\\"https://pbs\\\\.twimg\\\\.com/profile_banners/(?<id_str>\\\\d+)\",\"xPath\":\"/html[1]/head[1]/meta[43]\"},{\"regex\":\"<span\\\\s*class=\\\"max-w-full\\\\s*text-subtext1\\\\s*font-semibold\\\\s*text-primary\\\">(?<followers_count>\\\\d+)</span>\",\"xPath\":\"//a[@id=\\\"base-ui-_R_7on5kklj5p6j6b58kq_\\\"]/div[1]/span[1]\"}]}";
+export const XSESSION_MAX = { geo: 2, headers: 640, runtime: 384, token: 96 };
+export const XSESSION_TOKENS = ["pcr0_k", "pcr0_t", "reclaimSessionId", "tee_session_id"];
 
 /** Constant pieces of the identifier preimages, shared with gen-reclaim.mjs (Noir globals). */
 export const RECLAIM_PIECES = {
-  X_PRE: "http\n" + canonical(XSESSION_PARAMS) + "\n" + '{"extractedParameters":{"followers_count":"',
-  X_ID: '","id_str":"',
-  X_SCREEN: '","screen_name":"',
-  X_POSTS: '","statuses_count":"',
+  XA: "http\n" + '{"url":"' + XSESSION_URL + '","method":"GET","geoLocation":"',
+  XB: '","headers":{',
+  XC: '},"paramValues":{"followers_count":"',
+  XD: '","id_str":"',
+  XE: '","screen_name":"',
+  XF: XSESSION_TAIL + "\n" + '{"browserRuntime":{',
+  XG: '},"contextAddress":"0x',
+  XH: '","contextMessage":"sealed-dev-bond","extractedParameters":{"followers_count":"',
+  XI: '"},"pcr0_k":"',
+  XJ: '","pcr0_t":"',
+  XK: '","providerHash":"0x',
+  XL: '","reclaimSessionId":"',
+  XM: '","tee_session_id":"',
+  XN: '"}',
   E_PRE: "http\n" + canonical(ethosParams("")).slice(0, -2), // up to "...username:"
   E_MID: '"}\n{"extractedParameters":{"score":"',
   PH: '"},"providerHash":"0x',
@@ -175,24 +178,56 @@ export async function ethosInputs(proof, handle, minScore) {
   return { attestor: r.attestor, timestamp: r.timestamp, score: Number(score), fields: { e_score: pad(utf8(score), 4), e_score_len: score.length, ...r.fields } };
 }
 
-/** Checks a Reclaim claim of X's verify_credentials for the signed-in session and builds circuit inputs.
- *  Returns the account it proves ({ xId, xHandle }) and the private witness. */
-export async function xSessionInputs(proof) {
+/** Splits `text` by the fixed pieces in order; each gap must match its pattern. Returns the gaps. */
+function skeleton(text, pieces, gaps) {
+  let at = 0;
+  const out = [];
+  for (let i = 0; i < pieces.length; i++) {
+    if (!text.startsWith(pieces[i], at)) throw new Error(`claim doesn't match the bond's X request near byte ${at}`);
+    at += pieces[i].length;
+    if (i === gaps.length) break;
+    const next = pieces[i + 1];
+    const end = text.indexOf(next, at);
+    if (end < 0) throw new Error("claim doesn't match the bond's X request");
+    const g = text.slice(at, end);
+    if (!gaps[i].test(g)) throw new Error(`unexpected value in the claim (part ${i + 1})`);
+    out.push(g);
+    at = end;
+  }
+  if (at !== text.length) throw new Error("claim has extra text after the bond's X request");
+  return out;
+}
+
+const NO_BRACES = /^[\x20-\x7a\x7c\x7e]*$/; // printable ASCII without { and }
+const TOKEN = /^[A-Za-z0-9:_.-]{1,96}$/;
+
+/** Checks a Reclaim Builder claim from our X provider (x.com/settings/profile, signed-in owner only) for the
+ *  launch wallet `creator`, and builds the circuit's inputs. Returns the account it proves ({ xId, xHandle }). */
+export async function xSessionInputs(proof, creator) {
   const c = proof.claim ?? proof.claimData;
-  if (c.parameters !== canonical(XSESSION_PARAMS)) throw new Error("claim is not the circuit's X account request");
+  const R = RECLAIM_PIECES;
+  const pre = "http\n" + c.parameters + "\n" + c.context;
+  const [geo, headers, followers, idStr, screen, runtime, wallet, f2, id2, s2, t0, t1, ph, t2, t3] = skeleton(
+    pre,
+    [R.XA, R.XB, R.XC, R.XD, R.XE, R.XF, R.XG, R.XH, R.XD, R.XE, R.XI, R.XJ, R.XK, R.XL, R.XM, R.XN],
+    [/^[A-Z]{0,2}$/, NO_BRACES, /^(0|[1-9][0-9]{0,9})$/, /^[1-9][0-9]{0,19}$/, /^[A-Za-z0-9_]{1,15}$/, NO_BRACES,
+      /^[0-9a-f]{40}$/, /^(0|[1-9][0-9]{0,9})$/, /^[1-9][0-9]{0,19}$/, /^[A-Za-z0-9_]{1,15}$/, TOKEN, TOKEN, /^[0-9a-f]{64}$/, TOKEN, TOKEN],
+  );
+  if (headers.length > XSESSION_MAX.headers || runtime.length > XSESSION_MAX.runtime) throw new Error("claim headers or runtime too long");
+  if (f2 !== followers || id2 !== idStr || s2 !== screen) throw new Error("claim context doesn't repeat the values it read");
+  if (creator && wallet !== creator.toLowerCase().slice(2)) throw new Error("this X check was made for another launch wallet");
   const r = await claimFields(proof, "s");
-  const ex = r.ctx.extractedParameters ?? {};
-  if (Object.keys(r.ctx).join() !== "extractedParameters,providerHash" || Object.keys(ex).join() !== "followers_count,id_str,screen_name,statuses_count") throw new Error("unexpected claim context");
-  const { id_str: idStr, screen_name: screen, followers_count: followers, statuses_count: posts } = ex;
-  if (!/^(0|[1-9][0-9]{0,9})$/.test(followers) || !/^(0|[1-9][0-9]{0,9})$/.test(posts)) throw new Error("bad followers_count / statuses_count");
-  if (!/^[1-9][0-9]{0,19}$/.test(idStr) || !/^[A-Za-z0-9_]{1,15}$/.test(screen)) throw new Error("bad id_str / screen_name");
+  const tok = [t0, t1, t2, t3];
   return {
-    xId: BigInt(idStr), xHandle: screen.toLowerCase(), followers: Number(followers), posts: Number(posts),
+    xId: BigInt(idStr), xHandle: screen.toLowerCase(), followers: Number(followers), posts: 0, wallet: "0x" + wallet,
     attestor: r.attestor, timestamp: r.timestamp,
     fields: {
       s_screen: pad(utf8(screen), 15),
       s_followers: pad(utf8(followers), 10), s_followers_len: followers.length,
-      s_posts: pad(utf8(posts), 10), s_posts_len: posts.length,
+      s_geo: pad(utf8(geo), 2), s_geo_len: geo.length,
+      s_headers: pad(utf8(headers), XSESSION_MAX.headers), s_headers_len: headers.length,
+      s_runtime: pad(utf8(runtime), XSESSION_MAX.runtime), s_runtime_len: runtime.length,
+      s_tokens: tok.map((t) => pad(utf8(t), XSESSION_MAX.token)), s_token_lens: tok.map((t) => t.length),
       ...r.fields,
     },
   };
@@ -203,7 +238,11 @@ const CLAIM_EMPTY = (p) => ({
 });
 const XSESSION_EMPTY = {
   s_screen: new Array(15).fill(0),
-  s_followers: [48, 0, 0, 0, 0, 0, 0, 0, 0, 0], s_followers_len: 1, s_posts: [48, 0, 0, 0, 0, 0, 0, 0, 0, 0], s_posts_len: 1,
+  s_followers: [48, 0, 0, 0, 0, 0, 0, 0, 0, 0], s_followers_len: 1,
+  s_geo: [0, 0], s_geo_len: 0,
+  s_headers: new Array(XSESSION_MAX.headers).fill(0), s_headers_len: 0,
+  s_runtime: new Array(XSESSION_MAX.runtime).fill(0), s_runtime_len: 0,
+  s_tokens: XSESSION_TOKENS.map(() => new Array(XSESSION_MAX.token).fill(0)), s_token_lens: [0, 0, 0, 0],
   ...CLAIM_EMPTY("s"),
 };
 const ETHOS_EMPTY = { e_score: new Array(4).fill(0), e_score_len: 0, ...CLAIM_EMPTY("e") };
@@ -262,7 +301,7 @@ export function splitHalves(hex32) {
 
 /** Prover.toml for the circuit. */
 export async function proverInputs({ secret, idSecret, attestation, signature, creator, domainSep, typeHash = XGENERAL_TYPEHASH, xIdMax, ethos = null, minScore = 0, burned = BURN_EMPTY_WITNESS, xSession = null, oracle = null, minFollowers = 0, minPosts = 0 }) {
-  const xs = xSession ? await xSessionInputs(xSession) : null;
+  const xs = xSession ? await xSessionInputs(xSession, creator) : null;
   if (!xs && (minFollowers || minPosts)) throw new Error("follower and post floors need the no-post proof (--x-session)");
   if (xs && (xs.followers < minFollowers || xs.posts < minPosts)) throw new Error(`the account has ${xs.followers} followers and ${xs.posts} posts, below the floors asked for`);
   const a = xs ? { tweetId: 0n, xHandle: xs.xHandle, xId: xs.xId, substring: "" } : attestation;
@@ -292,7 +331,8 @@ export async function proverInputs({ secret, idSecret, attestation, signature, c
   const e = ethos ? await ethosInputs(ethos, a.xHandle, minScore) : null;
   if (e && xs && e.attestor !== xs.attestor) throw new Error("Ethos and X account claims must come from the same Reclaim attestor");
   const ef = { ...(e ? e.fields : ETHOS_EMPTY), ...(xs ? xs.fields : XSESSION_EMPTY) };
-  const eLines = Object.entries(ef).map(([k, v]) => (Array.isArray(v) ? `${k} = ${arr(v)}` : `${k} = "${v}"`));
+  const tv = (v) => (Array.isArray(v) ? "[" + v.map(tv).join(", ") + "]" : `"${v}"`);
+  const eLines = Object.entries(ef).map(([k, v]) => `${k} = ${tv(v)}`);
   const toml = [
     `secret = ${arr(hexToBytes(secret))}`,
     `x_id = "${BigInt(a.xId)}"`,

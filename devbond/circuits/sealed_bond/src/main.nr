@@ -219,8 +219,14 @@ fn main(
     s_screen: [u8; 15],
     s_followers: [u8; 10],
     s_followers_len: u32,
-    s_posts: [u8; 10],
-    s_posts_len: u32,
+    s_geo: [u8; 2],
+    s_geo_len: u32,
+    s_headers: [u8; 640],
+    s_headers_len: u32,
+    s_runtime: [u8; 384],
+    s_runtime_len: u32,
+    s_tokens: [[u8; 96]; 4],
+    s_token_lens: [u32; 4],
     s_provider_hash: [u8; 64],
     s_owner: [u8; 40],
     s_epoch: u32,
@@ -269,15 +275,22 @@ fn main(
     min_posts.assert_max_bit_size::<32>();
     if x_source == 1 {
         // no post: a Reclaim attestor signed X's own answer for the signed-in account
-        let (att, nf, np) = reclaim::x_claim(
+        let (att, nf) = reclaim::x_claim(
             x_id,
             handle,
             handle_len,
+            creator,
             s_screen,
             s_followers,
             s_followers_len,
-            s_posts,
-            s_posts_len,
+            s_geo,
+            s_geo_len,
+            s_headers,
+            s_headers_len,
+            s_runtime,
+            s_runtime_len,
+            s_tokens,
+            s_token_lens,
             s_provider_hash,
             s_owner,
             seconds_of(x_timestamp),
@@ -287,7 +300,8 @@ fn main(
             s_pub_y,
         );
         assert(nf >= min_followers as u64);
-        assert(np >= min_posts as u64);
+        // the recent-activity floor comes with the next provider version; until then no post floor is proved
+        assert(min_posts == 0);
         assert(att == ethos_attestor); // the factory's Reclaim attestor, also used for Ethos
     } else {
         assert(x_timestamp == 0);

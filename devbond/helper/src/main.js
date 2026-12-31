@@ -122,7 +122,7 @@ async function useX(result, sessionId) {
   let x = null, last = null;
   try {
     for (const p of proofsOf(result)) {
-      try { x = await xSessionInputs(p); state.xProof = p; break; } catch (e) { last = e; }
+      try { x = await xSessionInputs(p, state.creator); state.xProof = p; break; } catch (e) { last = e; }
     }
   } catch (e) { last = e; }
   if (!x) {

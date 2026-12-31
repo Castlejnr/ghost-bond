@@ -15,13 +15,16 @@
 
 use keccak256::keccak256;
 use crate::ethos::address_of;
-use crate::reclaim_consts::{X_PRE, X_PRE_LEN, X_ID, X_ID_LEN, X_SCREEN, X_SCREEN_LEN, X_POSTS, X_POSTS_LEN, E_PRE, E_PRE_LEN, E_MID, E_MID_LEN, PH, PH_LEN, END, END_LEN};
+use crate::reclaim_consts::{
+    XA, XA_LEN, XB, XB_LEN, XC, XC_LEN, XD, XD_LEN, XE, XE_LEN, XF, XF_LEN, XG, XG_LEN, XH, XH_LEN, XI, XI_LEN,
+    XJ, XJ_LEN, XK, XK_LEN, XL, XL_LEN, XM, XM_LEN, XN, XN_LEN, X_MAX, X_GEO_MAX, X_HEADERS_MAX, X_RUNTIME_MAX,
+    X_TOKEN_MAX, E_PRE, E_PRE_LEN, E_MID, E_MID_LEN, PH, PH_LEN, END, END_LEN,
+};
 
 pub global HANDLE_MAX: u32 = 15;
 pub global COUNT_MAX: u32 = 10;
 pub global ID_DIGITS_MAX: u32 = 20;
 pub global SCORE_MAX: u32 = 4;
-pub global X_MAX: u32 = 824; // X_PRE + 10 + X_ID + 20 + X_SCREEN + 15 + X_POSTS + 10 + PH + 64 + END
 pub global E_MAX: u32 = 460; // E_PRE + 15 + E_MID + 4 + PH + 64 + END
 // "\x19Ethereum Signed Message:\n"
 global EIP191: [u8; 26] = [25, 69, 116, 104, 101, 114, 101, 117, 109, 32, 83, 105, 103, 110, 101, 100, 32, 77, 101, 115, 115, 97, 103, 101, 58, 10];
@@ -144,17 +147,68 @@ fn put_hash<let M: u32>(m: &mut [u8; M], at: u32, provider_hash: [u8; 64]) -> u3
     put(m, p, END, END_LEN)
 }
 
-/// No-post X proof: the claim says the signed-in session belongs to account `x_id` whose screen name is
-/// `screen` (any case; must equal the lowercase bonded handle), with these follower and post counts.
+/// Bytes in [32, 126] other than { and }: inside the claim's headers object or browserRuntime object, such a value
+/// can't close the object early or open a nested one, so the keys around it are the provider's.
+fn assert_no_braces<let N: u32>(v: [u8; N], len: u32) {
+    assert(len <= N);
+    for i in 0..N {
+        if i < len {
+            let c = v[i];
+            assert((c >= 32) & (c <= 126) & (c != 123) & (c != 125));
+        } else {
+            assert(v[i] == 0);
+        }
+    }
+}
+
+/// 1..N bytes of A-Z a-z 0-9 : _ . - (Reclaim's runtime ids); no quote, so it can't end its JSON string.
+fn assert_token<let N: u32>(v: [u8; N], len: u32) {
+    assert((len >= 1) & (len <= N));
+    for i in 0..N {
+        if i < len {
+            let c = v[i];
+            assert(((c >= 65) & (c <= 90)) | ((c >= 97) & (c <= 122)) | ((c >= 48) & (c <= 58)) | (c == 95) | (c == 46) | (c == 45));
+        } else {
+            assert(v[i] == 0);
+        }
+    }
+}
+
+/// The launch wallet as 40 lowercase hex characters.
+fn wallet_hex(creator: Field) -> [u8; 40] {
+    let b: [u8; 32] = creator.to_be_bytes();
+    let mut out = [0 as u8; 40];
+    for i in 0..12 {
+        assert(b[i] == 0);
+    }
+    for i in 0..20 {
+        out[2 * i] = hex_char(b[12 + i] >> 4);
+        out[2 * i + 1] = hex_char(b[12 + i] & 15);
+    }
+    out
+}
+
+/// No-post X proof (Reclaim Builder, our private X provider): the attestor read X's Edit profile page for the
+/// signed-in session (served only to the account's owner) and signed that it belongs to account `x_id`, whose
+/// screen name is `screen` (any case; must equal the lowercase bonded handle), with this follower count, for
+/// the launch wallet `creator` (the session's contextAddress). The values Reclaim's runtime fills in (headers,
+/// a country hint, runtime and TEE ids) stay private; they're only checked to keep the JSON structure ours.
 pub fn x_claim(
     x_id: u128,
     handle: [u8; HANDLE_MAX],
     handle_len: u32,
+    creator: Field,
     screen: [u8; HANDLE_MAX],
     followers: [u8; COUNT_MAX],
     followers_len: u32,
-    posts: [u8; COUNT_MAX],
-    posts_len: u32,
+    geo: [u8; X_GEO_MAX],
+    geo_len: u32,
+    headers: [u8; X_HEADERS_MAX],
+    headers_len: u32,
+    runtime: [u8; X_RUNTIME_MAX],
+    runtime_len: u32,
+    tokens: [[u8; X_TOKEN_MAX]; 4],
+    token_lens: [u32; 4],
     provider_hash: [u8; 64],
     owner: [u8; 40],
     timestamp_s: u64,
@@ -162,9 +216,8 @@ pub fn x_claim(
     signature: [u8; 64],
     pub_x: [u8; 32],
     pub_y: [u8; 32],
-) -> (Field, u64, u64) {
+) -> (Field, u64) {
     let nf = count_of(followers, followers_len);
-    let np = count_of(posts, posts_len);
     // the screen name, lowercased, is the bonded handle
     for i in 0..HANDLE_MAX {
         let c = screen[i];
@@ -181,18 +234,58 @@ pub fn x_claim(
     (x_id as Field).assert_max_bit_size::<64>();
     let (idd, idn) = decimal(x_id as u64);
     assert(idn <= ID_DIGITS_MAX);
+    assert(geo_len <= X_GEO_MAX);
+    for i in 0..X_GEO_MAX {
+        if i < geo_len {
+            assert((geo[i] >= 65) & (geo[i] <= 90));
+        } else {
+            assert(geo[i] == 0);
+        }
+    }
+    assert_no_braces(headers, headers_len);
+    assert_no_braces(runtime, runtime_len);
+    for t in 0..4 {
+        assert_token(tokens[t], token_lens[t]);
+    }
+    for i in 0..64 {
+        assert(is_lower_hex(provider_hash[i]));
+    }
     let mut m = [0 as u8; X_MAX];
-    let mut p = put(&mut m, 0, X_PRE, X_PRE_LEN);
+    // parameters
+    let mut p = put(&mut m, 0, XA, XA_LEN);
+    p = put(&mut m, p, geo, geo_len);
+    p = put(&mut m, p, XB, XB_LEN);
+    p = put(&mut m, p, headers, headers_len);
+    p = put(&mut m, p, XC, XC_LEN);
     p = put(&mut m, p, followers, followers_len);
-    p = put(&mut m, p, X_ID, X_ID_LEN);
+    p = put(&mut m, p, XD, XD_LEN);
     p = put(&mut m, p, idd, idn);
-    p = put(&mut m, p, X_SCREEN, X_SCREEN_LEN);
+    p = put(&mut m, p, XE, XE_LEN);
     p = put(&mut m, p, screen, handle_len);
-    p = put(&mut m, p, X_POSTS, X_POSTS_LEN);
-    p = put(&mut m, p, posts, posts_len);
-    p = put_hash(&mut m, p, provider_hash);
+    // the regexes, then the context
+    p = put(&mut m, p, XF, XF_LEN);
+    p = put(&mut m, p, runtime, runtime_len);
+    p = put(&mut m, p, XG, XG_LEN);
+    p = put(&mut m, p, wallet_hex(creator), 40);
+    p = put(&mut m, p, XH, XH_LEN);
+    p = put(&mut m, p, followers, followers_len);
+    p = put(&mut m, p, XD, XD_LEN);
+    p = put(&mut m, p, idd, idn);
+    p = put(&mut m, p, XE, XE_LEN);
+    p = put(&mut m, p, screen, handle_len);
+    p = put(&mut m, p, XI, XI_LEN);
+    p = put(&mut m, p, tokens[0], token_lens[0]);
+    p = put(&mut m, p, XJ, XJ_LEN);
+    p = put(&mut m, p, tokens[1], token_lens[1]);
+    p = put(&mut m, p, XK, XK_LEN);
+    p = put(&mut m, p, provider_hash, 64);
+    p = put(&mut m, p, XL, XL_LEN);
+    p = put(&mut m, p, tokens[2], token_lens[2]);
+    p = put(&mut m, p, XM, XM_LEN);
+    p = put(&mut m, p, tokens[3], token_lens[3]);
+    p = put(&mut m, p, XN, XN_LEN);
     let identifier = keccak256(m, p);
-    (signer(identifier, owner, timestamp_s, epoch, signature, pub_x, pub_y), nf, np)
+    (signer(identifier, owner, timestamp_s, epoch, signature, pub_x, pub_y), nf)
 }
 
 /// Ethos score of the bonded handle; returns (attestor, score).
