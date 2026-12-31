@@ -1,9 +1,8 @@
 // Bond helper page: the same steps as `bond.mjs identity` and `bond.mjs prove --x-session`, in the dev's browser.
-// The X account check runs in Reclaim's own page (QR or link). Our server only opens the session and passes the
-// result through from Reclaim to this page; it stores nothing, and the proof is checked by the bond circuit.
+// The X account check is Sign in with X: the dev approves in X's own app, our server signs only the floors'
+// inputs for the launch wallet and stores nothing, and the proof made here keeps the account off the chain.
 import { createPublicClient, http, parseAbi, getAddress, isAddress, toHex } from "viem";
 import { bscTestnet } from "viem/chains";
-import QRCode from "qrcode";
 import { newSecret, proverInputs, xSessionInputs, burnTagOf, dateToXIdBound } from "../../cli/lib.mjs";
 
 const FACTORY = "0x98ee617b93044BB65b24d9b793b9086E986E0779"; // devbond/DEPLOYMENTS.md
@@ -87,116 +86,48 @@ $("restore-identity").addEventListener("change", async (e) => {
 });
 $("backup-identity").addEventListener("click", () => download("bond-identity.json", { idSecret: state.idSecret }));
 
-// 3. X account through Reclaim's own page
+// 3. X account: Sign in with X. The dev approves read access in X's own app or site (no password typed here);
+// our server reads the account once, signs only followers and post dates for this launch wallet, revokes X's
+// access and stores nothing. The signed result comes back in this page's URL fragment, which no server sees.
+const WALLET_KEY = "sealed-bond-wallet";
 const b64urlJson = (s) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))));
-// The signed result's request proofs, in the claimData + signatures shape the circuit's JS checks read.
-export function proofsOf(result) {
-  const jws = typeof result === "string" ? JSON.parse(result) : result;
-  if (!jws?.payload) throw new Error("Reclaim sent no signed result.");
-  const payload = b64urlJson(jws.payload);
-  if (payload.verification_session?.status !== "success") throw new Error("The X check didn't finish.");
-  return (payload.results ?? []).flatMap((r) => (r.requests ?? []).map((q) => q.proof)).filter(Boolean);
-}
+const day = (s) => new Date(s * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// each new check bumps this, so an older check's polling stops when the dev asks for a fresh code
-let xRun = 0;
-const SUPERSEDED = new Error("superseded");
-
-async function waitForResult(sessionId, run) {
-  const until = Date.now() + 20 * 60 * 1000;
-  while (Date.now() < until) {
-    if (run !== xRun) throw SUPERSEDED;
-    const r = await fetch(`/api/reclaim-result?session=${sessionId}`, { cache: "no-store" });
-    if (!r.ok) throw new Error(`Couldn't read the X check (${r.status}).`);
-    const j = await r.json();
-    if (j.status === "success") return j.result;
-    if (j.status === "success_no_payload") throw new Error("Reclaim finished the check but no longer has its result. Tap Get a new code and run it again.");
-    if (j.status !== "pending") throw new Error(`The X check ended (${j.status}). Tap Get a new code to run it again.`);
-    await sleep(3000);
-  }
-  throw new Error("The X check timed out. Start it again.");
-}
-
-async function useX(result, sessionId) {
-  let x = null, last = null;
-  try {
-    for (const p of proofsOf(result)) {
-      try { x = await xSessionInputs(p); state.xProof = p; break; } catch (e) { last = e; }
-    }
-  } catch (e) { last = e; }
-  if (!x) {
-    // Reclaim's result is in a format the bond circuit doesn't read yet: let the dev keep it (it stays on this
-    // device until they choose to share it), so the circuit can be matched to it. Not acknowledged, so it stays
-    // fetchable for this session.
-    $("qr-box").hidden = true;
-    const res = $("x-result");
-    res.textContent = "Reclaim checked your account, but the bond proof can't read this result yet. ";
-    const b = document.createElement("button");
-    b.textContent = "Save Reclaim's result";
-    b.addEventListener("click", () => download("reclaim-result.json", { sessionId, result: typeof result === "string" ? JSON.parse(result) : result }));
-    res.append(b);
-    res.hidden = false;
-    throw last ?? new Error("Reclaim's result has no X account proof.");
-  }
+async function useX(check) {
+  const x = await xSessionInputs(check, state.creator);
   state.x = x;
-  sessionStorage.removeItem("sealed-bond-x-session");
-  // tell Reclaim this page has the result, so it's deleted there too
-  fetch("/api/reclaim-result", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session: sessionId, ack: true }) }).catch(() => {});
-  $("qr-box").hidden = true;
+  state.xProof = check;
   const res = $("x-result");
-  res.textContent = `Checked @${x.xHandle}: ${x.followers.toLocaleString()} followers, ${x.posts.toLocaleString()} posts. This stays on this page.`;
+  res.textContent = `Checked @${x.xHandle}: ${x.followers.toLocaleString()} followers, `
+    + (x.active ? `active (newest post ${day(check.post1At)}, 10th newest ${day(check.post10At)}).` : "not active by the 10-posts rule yet.")
+    + " This stays on this page.";
   res.hidden = false;
   $("min-followers").max = x.followers;
-  $("min-posts").max = x.posts;
   $("min-followers").value = Math.min(Number($("min-followers").value), x.followers);
-  $("min-posts").value = Math.min(Number($("min-posts").value), x.posts);
+  $("active").checked = x.active;
+  $("active").disabled = !x.active;
   mark("step-x", true, "Proved");
 }
 
-async function runX(sessionId, url) {
-  const run = ++xRun;
-  // the dev can always ask for a fresh code (say they left Reclaim's page and the old check ended)
-  $("start-x").textContent = "Get a new code";
-  $("start-x").disabled = false;
-  if (url) {
-    await QRCode.toCanvas($("qr"), url, { width: 240, margin: 0 });
-    $("qr-link").href = url;
-    $("qr-box").hidden = false;
-  }
-  const result = await waitForResult(sessionId, run);
-  if (run !== xRun) throw SUPERSEDED;
-  await useX(result, sessionId);
-}
-
-$("start-x").addEventListener("click", async () => {
+$("start-x").addEventListener("click", () => {
   clearError();
   if (!state.creator) return fail("Set the launch wallet first.");
-  $("start-x").disabled = true;
-  try {
-    const r = await fetch("/api/reclaim-session", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ creator: state.creator }) });
-    if (!r.ok) {
-      const why = (await r.json().catch(() => ({})))?.error;
-      throw new Error(r.status === 503 && !why ? "The X check isn't set up on this server yet." : `Couldn't start the check (${r.status})${why ? `: ${why}` : "."}`);
-    }
-    const { sessionId, verificationUrl } = await r.json();
-    sessionStorage.setItem("sealed-bond-x-session", JSON.stringify({ sessionId, verificationUrl, creator: state.creator }));
-    await runX(sessionId, verificationUrl);
-  } catch (e) {
-    if (e === SUPERSEDED) return;
-    $("qr-box").hidden = true;
-    fail(e);
-    $("start-x").disabled = false;
-  }
+  sessionStorage.setItem(WALLET_KEY, state.creator);
+  location.href = `/api/x-login?wallet=${state.creator}`;
 });
 
-// a reload while the check is open picks the same session back up
+// back from X: the signed check (or what stopped it) is in the fragment; take it and clear the address bar
 {
-  const saved = JSON.parse(sessionStorage.getItem("sealed-bond-x-session") || "null");
-  if (saved?.sessionId) queueMicrotask(() => {
-    if (!state.creator) { $("creator").value = saved.creator; setCreator(saved.creator); }
-    if (state.creator !== saved.creator) return;
-    runX(saved.sessionId, saved.verificationUrl).catch((e) => { if (e === SUPERSEDED) return; $("qr-box").hidden = true; fail(e); $("start-x").disabled = false; });
+  const h = new URLSearchParams(location.hash.slice(1));
+  const saved = sessionStorage.getItem(WALLET_KEY);
+  if (h.has("xcheck") || h.has("xerror")) history.replaceState(null, "", location.pathname);
+  const why = { declined: "You didn't approve on X, so nothing was checked.", expired: "The sign-in took too long. Tap Sign in with X again.", "not-set-up": "Sign in with X isn't set up on this server yet." };
+  queueMicrotask(async () => {
+    if (saved && !state.creator) { $("creator").value = saved; setCreator(saved); }
+    try {
+      if (h.has("xcheck")) await useX(b64urlJson(h.get("xcheck")));
+      else if (h.has("xerror")) fail(why[h.get("xerror")] ?? `X didn't answer (${h.get("xerror")}). Try again in a few minutes.`);
+    } catch (e) { fail(e); }
   });
 }
 
@@ -214,12 +145,11 @@ $("prove").addEventListener("click", async () => {
   $("done").hidden = true;
   try {
     stage("chain");
-    const minFollowers = Number($("min-followers").value || 0), minPosts = Number($("min-posts").value || 0);
-    if (minFollowers > state.x.followers || minPosts > state.x.posts) throw new Error("A floor is above the account's real count.");
+    const minFollowers = Number($("min-followers").value || 0), minPosts = $("active").checked ? 10 : 0;
+    if (minFollowers > state.x.followers) throw new Error("The follower floor is above the account's real count.");
     const before = new Date(Date.now() - Number($("before").value) * 365.25 * 864e5);
-    const [domainSep, oracle, bl] = await Promise.all([
+    const [domainSep, bl] = await Promise.all([
       client.readContract({ address: FACTORY, abi, functionName: "attestDomain" }),
-      client.readContract({ address: X_VERIFIER, abi, functionName: "oracleKey" }),
       client.readContract({ address: FACTORY, abi, functionName: "burnList" }),
     ]);
     const [listed, lowIndex, low, path, root] = await client.readContract({ address: bl, abi, functionName: "witness", args: [burnTagOf(state.x.xId)] });
@@ -227,7 +157,7 @@ $("prove").addEventListener("click", async () => {
     const burned = { lowValue: low.value, lowNextIndex: BigInt(low.nextIndex), lowNextValue: low.nextValue, lowIndex: Number(lowIndex), path: path.map((x) => toHex(x, { size: 32 })), root: toHex(root, { size: 32 }) };
     const secret = newSecret();
     const xIdMax = dateToXIdBound(before);
-    const r = await proverInputs({ secret, idSecret: state.idSecret, burned, attestation: null, signature: null, xSession: state.xProof, oracle, minFollowers, minPosts, creator: state.creator, domainSep, xIdMax });
+    const r = await proverInputs({ secret, idSecret: state.idSecret, burned, attestation: null, signature: null, xSession: state.xProof, minFollowers, minPosts, creator: state.creator, domainSep, xIdMax });
     const [{ proveBond }, { default: circuit }] = await Promise.all([import("./prover.js"), import("../../circuits/sealed_bond/target/sealed_bond.json")]);
     const { proof } = await proveBond(circuit, r.inputs, stage);
     state.secretFile = { secret, creator: state.creator, xHandle: state.x.xHandle, xId: state.x.xId.toString() };
