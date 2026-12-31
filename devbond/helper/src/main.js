@@ -113,12 +113,26 @@ async function waitForResult(sessionId) {
 }
 
 async function useX(result, sessionId) {
-  const proofs = proofsOf(result);
   let x = null, last = null;
-  for (const p of proofs) {
-    try { x = await xSessionInputs(p); state.xProof = p; break; } catch (e) { last = e; }
+  try {
+    for (const p of proofsOf(result)) {
+      try { x = await xSessionInputs(p); state.xProof = p; break; } catch (e) { last = e; }
+    }
+  } catch (e) { last = e; }
+  if (!x) {
+    // Reclaim's result is in a format the bond circuit doesn't read yet: let the dev keep it (it stays on this
+    // device until they choose to share it), so the circuit can be matched to it. Not acknowledged, so it stays
+    // fetchable for this session.
+    $("qr-box").hidden = true;
+    const res = $("x-result");
+    res.textContent = "Reclaim checked your account, but the bond proof can't read this result yet. ";
+    const b = document.createElement("button");
+    b.textContent = "Save Reclaim's result";
+    b.addEventListener("click", () => download("reclaim-result.json", { sessionId, result: typeof result === "string" ? JSON.parse(result) : result }));
+    res.append(b);
+    res.hidden = false;
+    throw last ?? new Error("Reclaim's result has no X account proof.");
   }
-  if (!x) throw last ?? new Error("Reclaim's result has no X account proof.");
   state.x = x;
   sessionStorage.removeItem("sealed-bond-x-session");
   // tell Reclaim this page has the result, so it's deleted there too
