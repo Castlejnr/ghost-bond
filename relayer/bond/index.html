@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <title>Sealed Dev Bond · Bond helper</title>
-    <script type="module" crossorigin src="/bond/assets/index-C_trpLCr.js"></script>
+    <script type="module" crossorigin src="/bond/assets/index-RMQEvjbm.js"></script>
     <link rel="stylesheet" crossorigin href="/bond/assets/index-C5fnd2Be.css">
   </head>
   <body>
@@ -41,23 +41,18 @@
 
         <li class="card" id="step-x">
           <div class="head"><span class="num">3</span><h2>Prove your X account</h2><span class="state" data-state></span></div>
-          <p class="hint">Scan the code with your phone and sign in to X inside Reclaim's verifier. Nothing to install. Reclaim checks the account; the chain never learns which one it is.</p>
-          <div class="row"><button id="start-x">Start the X check</button></div>
-          <div id="qr-box" class="qr" hidden>
-            <canvas id="qr"></canvas>
-            <p class="hint">Waiting for your phone… keep this page open.</p>
-            <a id="qr-link" class="link" target="_blank" rel="noopener">Open on this device instead</a>
-          </div>
+          <p class="hint">X opens and asks you to let Ghost Bond read your profile and posts. Approve there: no password is typed on this page. We read your followers and post dates once, cancel the access right away and keep nothing. The chain never learns which account it is.</p>
+          <div class="row"><button id="start-x">Sign in with X</button></div>
           <div id="x-result" class="result" hidden></div>
         </li>
 
         <li class="card" id="step-terms">
           <div class="head"><span class="num">4</span><h2>What to prove</h2><span class="state" data-state></span></div>
-          <p class="hint">Only these floors reach the chain, never your exact counts. Tier 2 needs 100 followers and 100 posts.</p>
+          <p class="hint">Only these floors reach the chain, never your exact counts. Tier 2 needs 100 followers and an active account.</p>
           <div class="grid">
             <label>Account made before<select id="before"><option value="1">1 year ago</option><option value="3">3 years ago</option><option value="0.1">1 month ago</option></select></label>
             <label>Followers at least<input id="min-followers" type="number" min="0" value="100" /></label>
-            <label>Posts at least<input id="min-posts" type="number" min="0" value="100" /></label>
+            <label class="check"><input id="active" type="checkbox" disabled /> Active: 10+ own posts or replies in the last 30 days, spread over 2+ weeks</label>
           </div>
         </li>
 
