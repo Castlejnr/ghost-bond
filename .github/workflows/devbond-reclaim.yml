@@ -39,6 +39,15 @@ jobs:
             -H 'content-type: application/json' --data "{\"creator\":\"$CREATOR\"}")
           echo "status $body"
           jq -c '{error, hasSession: (.sessionId != null), hasUrl: (.verificationUrl != null), urlHost: ((.verificationUrl // "") | split("/")[2])}' /tmp/r.json || head -c 300 /tmp/r.json
+      - name: Builder API spec
+        if: inputs.mode == 'spec'
+        working-directory: .
+        env:
+          PATHS: ${{ inputs.handle }}
+        run: |
+          curl -s -m 60 https://build.reclaimprotocol.org/openapi.yaml -o /tmp/o.yaml
+          python3 -c "import yaml,json,sys;d=yaml.safe_load(open('/tmp/o.yaml'));print(json.dumps(d.get('security'),indent=0));print(json.dumps(d.get('components',{}).get('securitySchemes'),indent=0)[:1500])
+          [print(k, json.dumps(v,indent=0)[:2500]) for k,v in d['paths'].items() if any(p in k for p in '$PATHS'.split(','))]"
       - name: Provider configs
         if: inputs.mode == 'providers'
         working-directory: .
