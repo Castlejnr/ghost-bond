@@ -36,17 +36,17 @@ jobs:
   flap-ui:
     name: Flap UI (vault + launcher checks, handoff ZIP)
     runs-on: ubuntu-24.04 # Playwright Chromium has no build for ubuntu 26.04 yet
-    env:
-      FLAP_TEMPLATE_COMMIT: 1665d136efe89c63c761bf6f531c8da693db17f6
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Fetch Flap's UI template at a pinned commit
+      # Flap's vault:check refuses a template checkout that is behind origin/main, so CI always
+      # uses the latest template and records which commit it checked against.
+      - name: Fetch Flap's UI template (latest main)
         run: |
           git clone https://github.com/flap-sh/flap-vault-component-template.git "$RUNNER_TEMP/tpl"
-          git -C "$RUNNER_TEMP/tpl" checkout "$FLAP_TEMPLATE_COMMIT"
+          echo "Flap UI template: $(git -C "$RUNNER_TEMP/tpl" log -1 --format='%H %cs %s')" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Install template
         run: yarn install --frozen-lockfile
         working-directory: ${{ runner.temp }}/tpl
