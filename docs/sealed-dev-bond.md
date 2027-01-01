@@ -6,9 +6,12 @@ The launch side of Ghost Bond: a Flap **Pool Launch Launcher** where the dev sta
 
 ## In plain words
 
-- **Backers** buy into the raise knowing a real, aged X account stands behind the dev. If the dev pulls their tokens out early, backers get part of the dev's tokens.
+**Devs bond, callers stake, holders hold, and all of them earn. Keep your word and you're rewarded. Break it and the people who trusted you are compensated.**
+
+- **Backers** buy into the raise knowing a real, aged X account stands behind the dev.
 - **Holders** get the dev's BNB stake and every vouch if the bond breaks, paid like tax through the Ghost Dividends vault, which they claim privately to any wallet.
-- **Vouchers** are the dev's community: anyone can lock BNB behind a dev they believe in. Keep the bond and vouchers get their BNB back plus a share of the dev's tokens. Break it and their BNB goes to holders. Backers stand behind a dev together, and share in it when the dev delivers.
+- **Vouchers** are the dev's community: anyone can lock BNB behind a dev they believe in. Keep the bond and vouchers get their BNB back plus a share of the dev's tokens. If the dev sells bonded tokens before the unlock date, part of every such sale goes to the vouchers, and their own BNB goes to holders.
+- **Callers** (callers, KOLs and influencers, one party doing one job) stake BNB on a price target. The bond buys the token and locks it. Hit the target and they get the tokens back plus a reward from a caller pot the dev sets aside. Leave early and part of the sale goes to the wallets that bought after the call and held.
 - **The dev** is anon but accountable: the account stays sealed, and the record stays with it. Breaking the bond always costs money and marks their sealed record Broken for good. Naming the account on-chain is the dev's choice: devs who put the account itself on the line can reach the top trust level, and a named account can never bond again.
 - **The contract sets every rule.** Trust levels and the burned list come only from bond history on-chain. Nobody keeps a list, judges devs or holds a key.
 
@@ -19,6 +22,7 @@ Flap parts used: Pool Launch Launcher and Vault (pl-v1), the X Verifier, the Tri
 - **Flap's X Verifier (post path).** It's Flap's own oracle. The circuit checks the oracle's signature on its attestation of the post, not X itself, so a false signature from the oracle would pass. That's the one trust point on this path, the same one every app on Flap's X Verifier relies on.
 - **The public post (post path).** It's 8 ordinary words with no label, posted once on the dev's own account, then deleted. Later launches reuse that one attestation, so no post ever lines up in time with a launch, and nothing in it names the launch. Someone reading that account while the post is up could see the words. The no-post path avoids even that, and only it can prove the follower and post floors.
 - **Reclaim's attestor (no-post path).** It sees the matched values (account ID, handle, counts) while it checks them, never the session cookies. The chain sees only the floors.
+- **The buyer list (calls).** Our relayer builds the list from public pool trades and posts its root. It can't take anything, but it could post a wrong list; anyone can rebuild the list from the chain and check the root, and an unposted list pays the vault after 3 days.
 - **Aged accounts can be bought.** The account-age floor stops fresh throwaways, but an old account can still be bought. So the X proof is supporting evidence, and the slashable bond (staked BNB, locked tokens, every vouch) is the real cost of a rug.
 
 ## The problem
@@ -35,13 +39,40 @@ Most launchpad devs are strangers to their buyers, and a dev who dumps their all
 2. **No proof, no launch.** The Launcher checks the proof when it is created through `Portal.newLauncher`. Buyers see "Bond sealed · X account created before \<date\>" and how the account was proved on the launch page.
 3. **Raise and launch.** Backers fund the pool. The contribution that fills the target launches the token through Flap's Pool Launch (`launchTaxTokenV2`), with the **Ghost Dividends vault** in the VAULT slot. The dev picks the tax split at creation: 30% to 100% goes to the vault and the rest to Flap's own holder dividends (at 100% there is no dividend slot). Half the supply seeds the pool; the rest comes back to the Launcher: the backers' share and the dev's bonded share.
 4. **Kept.** After the unlock date, **Flap Trigger Service** calls the Launcher back and releases the dev's tokens and BNB stake (the release takes about 76k gas, far under the service's 2,000,000 callback cap). The service runs at or after the time asked for, never before, so the page says "unlocks after". If a callback ever fails, anyone can retry it on the service or call `settle()` directly. The X account is never revealed.
-5. **Broken.** Before the unlock date, the dev's tokens can only leave through an early exit. Either way it hands part of the dev's tokens to backers, pays the dev's BNB stake and every vouch to holders through the Ghost Dividends vault and marks the sealed track record Broken. What the dev chose at creation decides the rest:
+5. **Broken.** Before the unlock date, the dev's tokens can only leave through an early sale. Every early sale, however small, gives the penalty share of its BNB to vouchers (to holders if nobody vouched), and the dev keeps the rest. The first one also pays the dev's BNB stake and every vouch to holders through the Ghost Dividends vault and marks the sealed track record Broken. After the unlock date there is no penalty: tokens still held go back to the dev. What the dev chose at creation decides the rest:
    - **Sealed break (default):** `earlyExitSealed()` takes no account data at all, so nothing on-chain points to the account, not even a hash someone could check a guess against.
    - **Account on the line (`revealOnBreak`, opt-in):** the only exit is `earlyExit`, which must carry the X handle, the account ID and that launch's secret, writes the account on-chain and burns it for future bonds. A dev who opts in risks their public name as well as their money, which is why only they can reach Trusted.
 
    Neither exit needs a post or a fresh attestation: the commitment already binds the account.
 
 There is no key holder, committee or decryption network: breaking the rule and paying for it are the same transaction.
+
+## Every side has something on the line
+
+**The dev's tax share.** The dev fills in Flap's usual tax form at creation: buy and sell tax (each up to 10%), how long the tax runs, and the split between Ghost Dividends (at least 30%), the dev's own share, burn and the pool, with the rest going to Flap's holder dividends. The dev's share is paid only while the bond holds, in one of two ways shown on the launch page:
+- **Held until unlock:** paid all at once when the bond is kept, and it counts 1.5 times on the dev's record. On a break all of it goes to holders.
+- **Paid as it comes in:** the dev can take it any time while the bond holds. On a break only the unpaid part goes to holders.
+
+**Calls.** Any wallet can call the token while it trades, from 0.01 BNB, with a target from 2x to 10x and no deadline.
+- The call's BNB buys the token on its pool and the tokens stay locked in the bond.
+- **Hit:** once the pool's price, averaged over about 30 minutes, reaches the target, the caller gets the tokens back plus a reward at once. The reward comes from the caller pot (0 to 20% of the dev's bonded tokens, set aside at launch). Each open call weighs BNB staked × time locked × (target − 1), and a hit takes its weight's share of what is left in the pot.
+- **Leave early:** the locked tokens are sold. If nobody bought after the call, the caller keeps it all. Otherwise the caller keeps 90% of the stake when the sale brings back at least the stake, and 90% down to 50% of the sale when it brings back less. The rest goes to the wallets that bought after the call and sold or sent none of it before the exit, by BNB bought × time held.
+- **The dev breaks first:** an open call counts as broken and settles the same way as leaving early. No new calls open after a break. Calls stay open past the unlock date while the pot lasts.
+- Every caller has a public record of hits, early exits and broken calls.
+
+**The buyer list.** The buyers are found only from the pool's public trades, so anyone can rebuild the list. Our relayer posts its Merkle root on the calls contract, and each buyer claims their part with a proof, on the calls page. If no list is posted within 3 days, the buyers' part goes to the vault instead.
+
+**One page of outcomes**
+
+| Who | Keeps their word | Breaks it |
+|---|---|---|
+| Dev | Tokens and BNB stake back after unlock, tax share paid, record Kept | Each early sale pays a penalty to vouchers; stake and vouches go to holders; held tax share goes to holders; record Broken |
+| Voucher | BNB back plus a share of the dev's tokens | Their BNB goes to holders; they get the penalty share of every early sale |
+| Caller | Target hits: tokens back plus a reward from the pot | Leaves early: part of the sale goes to buyers who came after the call and held |
+| Holder | Tax dividends, private claims through Ghost Dividends | Also gets the dev's stake, the vouches and the held tax share |
+| Buyer after a call | Holds the token | Gets a share of an early-leaving caller's sale |
+
+**Fair to the people who hold.** Tokens held by the bond, the desk and the calls contract give up their Flap dividends, so that slice goes to real holders.
 
 ## Reputation that stays sealed
 
@@ -81,7 +112,9 @@ Making a bond takes one page. The dev opens the bond helper on a computer, opens
 | Block | Use |
 |---|---|
 | Pool Launch Launcher (lf-v1) | `SealedBondLauncherFactory` / `SealedBondLauncher`: locks its salt, raises, launches once, receives the reserve through `initializeDistribution` |
+| Pool Launch (`launchTaxTokenV2`) | the dev's tax form: buy and sell tax, tax duration, and the split over the VAULT (Ghost Dividends plus the dev's share), DIVIDEND, DEFLATION and LP slots |
 | Pool Launch Vault (pl-v1) | Ghost Dividends in the VAULT slot, receives tax and the forfeited stake |
+| Flap dividends | bond, desk and calls contracts renounce their dividends, so the slice goes to real holders |
 | X Verifier | the oracle attestation of the 8-word code post (fallback path) |
 | Trigger | schedules the bond's unlock settlement at launch |
 | Reclaim Protocol zkTLS | signs the dev's signed-in X account (no-post path) and Ethos score, both checked inside the bond proof |
