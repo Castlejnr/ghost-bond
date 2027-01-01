@@ -391,13 +391,10 @@ contract SealedBondLauncherTest is Test {
         assertLe(fd.minimumShareBalance, l.TOTAL_SUPPLY() / 1_000);
         IPortalTypes.FeeConfigVault memory fv = abi.decode(portal.lastFeeConfig(), (IPortalTypes.FeeConfigVault));
         assertEq(fv.vaultFactory, address(0xBEEF));
-        assertEq(fv.vaultData.length, 128);
-        (uint256 ns, uint256 el, uint256 devShare, address deskAddr) =
-            abi.decode(fv.vaultData, (uint256, uint256, uint256, address));
+        assertEq(fv.vaultData.length, 64, "no dev share: the vault's usual data");
+        (uint256 ns, uint256 el) = abi.decode(fv.vaultData, (uint256, uint256));
         assertEq(ns, 1000 ether);
         assertEq(el, 1 days);
-        assertEq(devShare, 0, "no dev share chosen");
-        assertEq(deskAddr, l.desk(), "the vault knows the desk that may pull the dev share");
         assertEq(portal.lastTaxDuration(), 30 days);
         assertEq(portal.lastBuyTax(), 300);
         assertEq(portal.lastSellTax(), 500);
@@ -1069,8 +1066,9 @@ contract SealedBondLauncherTest is Test {
         assertEq(portal.feeTypes(3), uint8(IPortalTypes.FeeSlotType.LP_BPS));
         assertEq(portal.feeBps(3), 500);
         IPortalTypes.FeeConfigVault memory fv = abi.decode(portal.lastFeeConfig(), (IPortalTypes.FeeConfigVault));
-        (,, uint256 devShare,) = abi.decode(fv.vaultData, (uint256, uint256, uint256, address));
+        (,, uint256 devShare, address deskAddr) = abi.decode(fv.vaultData, (uint256, uint256, uint256, address));
         assertEq(devShare, uint256(1500 * 10_000) / 5500, "dev share of the vault slot");
+        assertEq(deskAddr, l.desk(), "the vault knows the desk that may pull the dev share");
     }
 
     function test_create_newLimits() public {

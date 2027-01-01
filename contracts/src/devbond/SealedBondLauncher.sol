@@ -931,7 +931,10 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
             configData: abi.encode(
                 IPortalTypes.FeeConfigVault({
                     vaultFactory: gv,
-                    vaultData: abi.encode(noteSize, epochLength, (uint256(devTaxBps) * 10_000) / v, desk)
+                    // Without a dev share the vault gets its usual (noteSize, epochLength).
+                    vaultData: devTaxBps == 0
+                        ? abi.encode(noteSize, epochLength)
+                        : abi.encode(noteSize, epochLength, (uint256(devTaxBps) * 10_000) / v, desk)
                 })
             )
         });
