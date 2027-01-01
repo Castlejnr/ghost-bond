@@ -1102,12 +1102,12 @@ contract SealedBondLauncherTest is Test {
         assertEq(creator.balance - c0, 0.4 ether);
         // after a break only what is not yet paid goes to holders
         MockVault(payable(l.vault())).loadDevShare{value: 0.1 ether}();
+        uint256 v0 = MockVault(payable(l.vault())).received();
         vm.startPrank(creator);
         _exit(l, att.xHandle, secret);
         vm.stopPrank();
-        uint256 v0 = MockVault(payable(l.vault())).received();
-        d.pullDevShare();
-        assertEq(MockVault(payable(l.vault())).received() - v0, 0.1 ether);
+        assertEq(MockVault(payable(l.vault())).received() - v0, 1.1 ether, "stake + the unpaid share, kept in the vault");
+        assertEq(MockVault(payable(l.vault())).devShareOwed(), 0);
         assertEq(d.devSharePaid(), 0.4 ether);
     }
 
@@ -1139,6 +1139,12 @@ contract SealedBondLauncherTest is Test {
         vm.stopPrank();
         assertEq(MockVault(payable(l.vault())).received() - v0, 1.5 ether, "stake + all of the held share");
         assertEq(d.devShareWaiting(), 0);
+        // tax that comes in after the break stays in the vault for holders, with no round trip
+        MockVault(payable(l.vault())).loadDevShare{value: 0.2 ether}();
+        uint256 v1 = MockVault(payable(l.vault())).received();
+        assertEq(d.pullDevShare(), 0);
+        assertEq(MockVault(payable(l.vault())).received() - v1, 0.2 ether);
+        assertEq(MockVault(payable(l.vault())).devShareOwed(), 0);
     }
 
     function test_callerPot_andCallsOpenAfterLaunch() public {

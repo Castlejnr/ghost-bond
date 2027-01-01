@@ -15,6 +15,7 @@ interface IBondVouchesLite {
 /// @notice The Ghost Dividends vault's dev share: the launch's part of the tax, booked apart from holders' rounds.
 interface IVaultDevShareLite {
     function pullDevShare() external returns (uint256);
+    function forfeitDevShare() external returns (uint256);
 }
 
 interface IDividendRenounceLite2 {
@@ -206,13 +207,16 @@ contract SealedBondDesk is Initializable, ReentrancyGuard {
     ///         unlock date; paid mode forwards it to the dev. After a break it goes to the vault for holders.
     function pullDevShare() public returns (uint256 got) {
         if (vault == address(0)) return 0;
+        if (broken) {
+            // After a break the vault keeps what it owes the dev for holders, with no transfer.
+            try IVaultDevShareLite(vault).forfeitDevShare() {} catch {}
+            return 0;
+        }
         uint256 before = address(this).balance;
         try IVaultDevShareLite(vault).pullDevShare() {} catch {}
         got = address(this).balance - before;
         if (got == 0) return 0;
-        if (broken) {
-            _toVault(got);
-        } else if (devShareHeld || settled) {
+        if (devShareHeld || settled) {
             if (settled) {
                 devSharePaid += got;
                 creator.safeTransferETH(got);
@@ -223,10 +227,11 @@ contract SealedBondDesk is Initializable, ReentrancyGuard {
             devSharePaid += got;
             creator.safeTransferETH(got);
         }
-        emit DevShare(got, !(devShareHeld && !settled) && !broken);
+        emit DevShare(got, !(devShareHeld && !settled));
     }
 
     function _forfeitDevShare() internal {
+        if (vault != address(0)) try IVaultDevShareLite(vault).forfeitDevShare() {} catch {}
         uint256 w = devShareWaiting;
         devShareWaiting = 0;
         if (w > 0) _toVault(w);

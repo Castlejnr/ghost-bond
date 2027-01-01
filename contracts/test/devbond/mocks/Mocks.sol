@@ -47,6 +47,13 @@ contract MockVault {
         devShareOwed = 0;
         if (a > 0) payable(msg.sender).transfer(a);
     }
+
+    /// @dev Like the vault: what it owes the dev goes to holders, with no transfer.
+    function forfeitDevShare() external returns (uint256 a) {
+        a = devShareOwed;
+        devShareOwed = 0;
+        received += a;
+    }
 }
 
 contract MockWBNB is ERC20 {
