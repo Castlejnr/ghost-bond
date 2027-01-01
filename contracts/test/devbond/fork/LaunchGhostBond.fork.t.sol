@@ -35,6 +35,13 @@ contract LaunchGhostBondDryRun is DevBondForkBase {
     function test_dryRun_realLaunchInOneGo() public {
         address factory = vm.envOr("LAUNCHER_FACTORY", address(0x98ee617b93044BB65b24d9b793b9086E986E0779));
         SealedBondLauncherFactory f = SealedBondLauncherFactory(factory);
+        // The launch config gained the tax form and the caller pot: a factory deployed before that can't read it.
+        // Until the next launcher redeploy (it waits on the X check keys) this test has nothing to run against.
+        try f.listPoster() returns (address) {}
+        catch {
+            emit log("deployed launcher factory predates the caller bond; redeploy first");
+            vm.skip(true);
+        }
         assertEq(f.ghostVaultFactory(), GHOST_FACTORY, "launcher factory points at the fixed vault factory");
         (bool enabled,) = portal.launcherFactoryMultiplier(factory);
         emit log_named_uint("live: launcher factory switched on by Flap", enabled ? 1 : 0);
