@@ -15,9 +15,9 @@ import {IFlapTriggerServiceLite, ITriggerReceiverLite} from "./interfaces/IFlapT
 string constant BOND_TITLE_ZH = unicode"密封开发者担保发射";
 string constant BOND_TITLE_EN = "Sealed Dev Bond launch";
 string constant BOND_SUMMARY_ZH =
-    unicode"开发者先用零知识证明绑定一个经 Flap X Verifier 验证的 X 账号，账号保持密封。之后才开放众筹。开发者的代币份额锁定到解锁日；提前取出必须在链上公开该 X 账号，部分代币归出资者，担保 BNB 进入金库分给持有者。按时解锁则账号永不公开。";
+    unicode"开发者担保，喊单者押注，持有者持有，各方都能获益。开发者先用零知识证明绑定一个密封的 X 账号，之后才开放众筹。开发者代币锁定到解锁日；每次提前卖出都要把部分 BNB 分给担保人，第一次提前卖出会让开发者的押金和所有担保 BNB 归持有者。喊单者、KOL 和网红用自己的 BNB 锁定 2 至 10 倍的喊单：达到目标即从担保中获得奖励，提前离场则补偿喊单后买入的持有者。";
 string constant BOND_SUMMARY_EN =
-    "The dev first bonds a Flap-verified X account with a zero-knowledge proof; the account stays sealed. Only then does the raise open. The dev's token share is locked until the unlock date. Pulling it out early requires revealing that X account on-chain, hands part of the tokens to backers and sends the dev's BNB stake to the vault for holders. If the dev waits for the unlock, the account is never revealed.";
+    "Devs bond, callers stake, holders hold, and all of them earn. The dev bonds a sealed X account with a zero-knowledge proof, then the raise opens. The dev's tokens stay locked until the unlock date; every early sale gives part of its BNB to vouchers, and the first one forfeits the dev's stake and every vouch to holders. Callers, KOLs and influencers lock their own BNB behind a 2x-10x call: hit it and earn from the bond, leave early and the holders who came in after the call are compensated.";
 
 /// @notice Payload for `Portal.newLauncher(factory, abi.encode(BondConfig))`.
 /// @param name         Token name.
@@ -28,7 +28,8 @@ string constant BOND_SUMMARY_EN =
 /// @param saleDuration Raise window in seconds. It starts when the bond is posted, not at creation.
 /// @param bondBps      Dev's share of supply, held by this Launcher as the bond (100 = 1% .. 2000 = 20%).
 /// @param lockDuration Seconds after launch before the dev's share unlocks without a reveal.
-/// @param slashBps     Share of the dev's tokens handed to backers on an early exit (0 .. 5000).
+/// @param slashBps     Share of every early sale's BNB that goes to vouchers (to the vault if nobody vouched).
+///                     At least voucherRewardBps + 1000, so breaking always pays the dev less than keeping.
 /// @param noteSize     Ghost Dividends vault: tokens per note (18 decimals).
 /// @param epochLength  Ghost Dividends vault: epoch length in seconds.
 /// @param commitment   keccak256(secret ++ uint128 xId ++ address creator ++ keccak256(handle)) >> 8, the sealed
@@ -57,6 +58,18 @@ string constant BOND_SUMMARY_EN =
 ///                     on-chain and burns it for future bonds) and is needed for the Trusted level. False: an
 ///                     early exit still costs the slash, the stake and every vouch and marks the sealed record
 ///                     Broken, but leaves no trace of the account.
+/// @param buyTaxBps    Buy tax, in bps of each buy (Flap allows up to 1000 = 10%).
+/// @param sellTaxBps   Sell tax, in bps of each sale (up to 1000).
+/// @param taxDuration  Seconds after launch that the tax runs (the dev picks it, for example the bond length).
+/// @param devTaxBps    The dev's share of the tax (part of the VAULT slot; the vault books it apart and the bond
+///                     desk pulls it). Held until the unlock date or paid as it comes in, see `devShareHeld`.
+/// @param burnTaxBps   Share of the tax burned (Flap's DEFLATION slot).
+/// @param lpTaxBps     Share of the tax added to the pool's liquidity (Flap's LP slot). vaultTaxBps + devTaxBps +
+///                     burnTaxBps + lpTaxBps <= 10000; the rest goes to Flap's holder dividends.
+/// @param devShareHeld True: the dev's tax share waits until the unlock date and all of it goes to holders on a
+///                     break (counts 1.5x on the record). False: paid as it comes in; only the unpaid part goes.
+/// @param callerPotBps Share of the dev's bonded tokens set aside at launch for callers who hit their target
+///                     (0 .. 2000).
 /// @param burnedRoot   Root of the burned list (SealedBondBurnList) the proof shows the account is not on.
 ///                     Must be one of the list's last 64 roots.
 /// @param proof        UltraHonk proof from circuits/sealed_bond, made by the dev with cli/bond.mjs.
@@ -85,6 +98,14 @@ struct BondConfig {
     uint32 minFollowers;
     uint32 minPosts;
     bool revealOnBreak;
+    uint16 buyTaxBps;
+    uint16 sellTaxBps;
+    uint32 taxDuration;
+    uint16 devTaxBps;
+    uint16 burnTaxBps;
+    uint16 lpTaxBps;
+    bool devShareHeld;
+    uint16 callerPotBps;
     uint256 burnedRoot;
     bytes proof;
 }
@@ -109,10 +130,31 @@ interface IBurnListLite {
 /// @notice The factory's track-record registry, written only by its own Launchers.
 interface ISealedBondReputation {
     function recordLaunch(uint256 repId, uint256 stake) external;
-    function recordKept(uint256 repId, uint256 stake, uint64 lockDuration, uint256 vouched, bool onTheLine) external;
+    function recordKept(uint256 repId, uint256 stake, uint64 lockDuration, uint256 vouched, bool onTheLine, bool held)
+        external;
+    function newDesks() external returns (address desk, address calls);
+    function listPoster() external view returns (address);
     function recordBroken(uint256 repId, uint256 stake, uint256 vouched, uint128 burnTag, uint32 burnLowIndex, bool burn)
         external;
     function reputationPacked(uint256 repId) external view returns (uint256);
+}
+
+interface IBondDeskLite {
+    function initialize(address, address, address, address, address, uint64, uint16, uint16, bool) external;
+    function breakAndSell(uint256 amount, uint256 minBnb) external;
+    function releaseKept(uint256 voucherReward) external;
+}
+
+interface IBondCallsLite {
+    function initialize(address, address, address, address, address, uint256) external;
+}
+
+interface IDividendRenounce {
+    function renounceDividends() external;
+}
+
+interface ITaxTokenDividend {
+    function dividendContract() external view returns (address);
 }
 
 interface ISealedBondTier {
@@ -135,8 +177,9 @@ interface ISealedBondTier {
 ///   4b. BROKEN   Before the unlock date the dev's tokens can only leave through `earlyExit`, which must
 ///                open the commitment (secret, account ID, handle). The contract checks it and writes the X
 ///                account on-chain. The bond proof already tied the commitment to Flap's X Verifier
-///                attestation, so no post or attestation is needed again. `slashBps` of the tokens go to backers, the BNB stake to
-///                the Ghost Dividends vault (holders), and the dev takes the rest.
+///                attestation, so no post or attestation is needed again. The stake and every vouch go to the Ghost
+///                Dividends vault (holders). The dev's tokens wait in the desk: every sale before the unlock date
+///                gives `slashBps` of its BNB to vouchers, the rest to the dev.
 ///
 ///   There is no key holder and no committee: breaking the rule and revealing are the same transaction.
 ///   Limit (stated in the UI): it cannot see tokens the dev buys or sells from other wallets.
@@ -249,6 +292,20 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     mapping(address account => uint256 amount) public claimed;
     mapping(address account => uint256 amount) public claimedBnb;
 
+    // Flap-style tax form, the dev share and the callers
+    uint16 public buyTaxBps;
+    uint16 public sellTaxBps;
+    uint32 public taxDuration;
+    uint16 public devTaxBps;
+    uint16 public burnTaxBps;
+    uint16 public lpTaxBps;
+    uint16 public callerPotBps;
+    bool public devShareHeld;
+    /// @notice Holds the dev's bonded tokens and tax share (early sales, release, dev share).
+    address public desk;
+    /// @notice Locked calls by callers, KOLs and influencers.
+    address public calls;
+
     // vouches: BNB others lock behind this launch
     uint256 public vouched;
     uint256 public voucherCount;
@@ -329,10 +386,16 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
             checkedAt = t;
         }
         ethosMinScore = c.ethosMinScore;
-        if (c.voucherRewardBps > 3000) revert InvalidConfig();
         voucherRewardBps = c.voucherRewardBps;
-        if (c.vaultTaxBps < MIN_VAULT_TAX_BPS || c.vaultTaxBps > 10_000) revert InvalidConfig();
         vaultTaxBps = c.vaultTaxBps;
+        buyTaxBps = c.buyTaxBps;
+        sellTaxBps = c.sellTaxBps;
+        taxDuration = c.taxDuration;
+        devTaxBps = c.devTaxBps;
+        burnTaxBps = c.burnTaxBps;
+        lpTaxBps = c.lpTaxBps;
+        callerPotBps = c.callerPotBps;
+        devShareHeld = c.devShareHeld;
         commitment = c.commitment;
         xIdMax = c.xIdMax;
         repId = c.repId;
@@ -507,6 +570,7 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     }
 
     function _launch() private {
+        (desk, calls) = ISealedBondReputation(factory).newDesks();
         IPortalTypes.CreateTaxTokenParams memory p = _buildParams();
         Distribution memory dist = Distribution({
             target: DistributionTarget.EXPLICIT,
@@ -527,6 +591,17 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         backerPool = DISTRIBUTED_TOKEN - bondTokens;
         unlockAt = uint64(block.timestamp) + lockDuration;
         phase = Phase.LAUNCHED;
+        uint256 pot = (bondTokens * callerPotBps) / 10_000;
+        IBondDeskLite(desk).initialize(
+            address(this), creator, token_, pool_, vault, unlockAt, slashBps, voucherRewardBps, devShareHeld
+        );
+        IBondCallsLite(calls).initialize(address(this), token_, pool_, vault, ISealedBondReputation(factory).listPoster(), pot);
+        // The bond's tokens wait in the desk, the caller pot in the calls contract.
+        token_.safeTransfer(desk, bondTokens - pot);
+        if (pot > 0) token_.safeTransfer(calls, pot);
+        try ITaxTokenDividend(token_).dividendContract() returns (address d) {
+            if (d != address(0)) try IDividendRenounce(d).renounceDividends() {} catch {}
+        } catch {}
         emit Launched(token_, pool_, vault, unlockAt);
         ISealedBondReputation(factory).recordLaunch(repId, stake);
 
@@ -626,13 +701,12 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         phase = Phase.KEPT;
         uint256 reward = vouched > 0 ? (bondTokens * voucherRewardBps) / 10_000 : 0;
         voucherRewardPool = reward;
-        uint256 t = bondTokens - reward;
         uint256 s = stake;
         stake = 0;
-        ISealedBondReputation(factory).recordKept(repId, s, lockDuration, vouched, revealOnBreak);
-        token.safeTransfer(creator, t);
+        ISealedBondReputation(factory).recordKept(repId, s, lockDuration, vouched, revealOnBreak, devShareHeld);
+        IBondDeskLite(desk).releaseKept(reward);
         if (s > 0) _sendBnb(creator, s);
-        emit BondKept(t, s, reward);
+        emit BondKept(bondTokens - reward, s, reward);
     }
 
     /// @notice Flap Trigger callback, scheduled at launch for `unlockAt`.
@@ -655,12 +729,21 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     ///                 on the list so it cannot start a fresh track record.
     /// @notice Early exit that names the X account on-chain. Any dev can use it; a dev who chose
     ///         `revealOnBreak` can use only this one.
-    function earlyExit(string calldata xHandle, uint128 xId, bytes32 secret, uint32 burnLowIndex) external {
+    /// @param amount   Bonded tokens to sell in this first early sale (more can follow through the desk).
+    /// @param minBnb   Slippage floor for that sale.
+    function earlyExit(
+        string calldata xHandle,
+        uint128 xId,
+        bytes32 secret,
+        uint32 burnLowIndex,
+        uint256 amount,
+        uint256 minBnb
+    ) external {
         uint128 tag = burnTagOf(xId);
         _openExit(secret, tag, accountHashOf(xId, xHandle));
         revealedHandle = xHandle;
         revealedXId = xId;
-        _break(tag, burnLowIndex, xHandle, xId);
+        _break(tag, burnLowIndex, xHandle, xId, amount, minBnb);
     }
 
     /// @notice Early exit that names nobody and leaves no trace of the account: it takes no account data at
@@ -668,10 +751,10 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     ///         every vouch are lost all the same and the sealed record shows Broken. The account is not burned,
     ///         so it could bond again, but only from a fresh record at New. Not open to a dev who chose
     ///         `revealOnBreak`.
-    function earlyExitSealed() external {
+    function earlyExitSealed(uint256 amount, uint256 minBnb) external {
         if (revealOnBreak) revert RevealPromised();
         _enterExit();
-        _break(0, 0, "", 0);
+        _break(0, 0, "", 0, amount, minBnb);
     }
 
     function _openExit(bytes32 secret, uint128 tag, bytes32 accountHash) internal {
@@ -686,10 +769,16 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         phase = Phase.BROKEN;
     }
 
-    function _break(uint128 tag, uint32 burnLowIndex, string memory xHandle, uint128 xId) internal {
-        uint256 slashed = (bondTokens * slashBps) / 10_000;
-        uint256 toDev = bondTokens - slashed;
-        backerPool += slashed;
+    /// @dev The first early sale breaks the bond: record it, forfeit the stake and every vouch to the vault, then
+    ///      sell through the desk, which splits each early sale's BNB between vouchers and the dev.
+    function _break(
+        uint128 tag,
+        uint32 burnLowIndex,
+        string memory xHandle,
+        uint128 xId,
+        uint256 amount,
+        uint256 minBnb
+    ) internal {
         uint256 st = stake;
         uint256 vouchLost = vouched;
         ISealedBondReputation(factory).recordBroken(repId, st, vouchLost, tag, burnLowIndex, tag != 0);
@@ -701,8 +790,8 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
             if (vault != address(0)) (ok,) = vault.call{value: st, gas: 200_000}("");
             if (!ok) backerBnbPool += st;
         }
-        token.safeTransfer(creator, toDev);
-        emit BondBroken(xHandle, xId, toDev, slashed, st);
+        IBondDeskLite(desk).breakAndSell(amount, minBnb);
+        emit BondBroken(xHandle, xId, amount, 0, st);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -799,9 +888,9 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
         p.dexId = 0;
         p.poolQuote = targetRaise;
         p.poolToken = POOL_TOKEN;
-        p.buyTaxRate = 300;
-        p.sellTaxRate = 500;
-        p.taxDuration = 30 days;
+        p.buyTaxRate = buyTaxBps;
+        p.sellTaxRate = sellTaxBps;
+        p.taxDuration = taxDuration;
         p.antiFarmerDuration = 1 days;
         p.feeConfigs = _feeConfigs();
         p.exemptAddrs = new address[](0);
@@ -812,9 +901,9 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
     ///         split at launch (`vaultTaxBps`); the rest goes to Flap's own holder dividends, paid in BNB.
     uint16 public constant MIN_VAULT_TAX_BPS = 3_000;
 
-    /// @notice Share of the tax that goes to Flap's own holder dividends (10000 - vaultTaxBps).
+    /// @notice Share of the tax that goes to Flap's own holder dividends: whatever the other slots leave.
     function dividendTaxBps() public view returns (uint16) {
-        return 10_000 - vaultTaxBps;
+        return 10_000 - vaultTaxBps - devTaxBps - burnTaxBps - lpTaxBps;
     }
 
     /// @notice Flap dividends count balances of at least 0.01% of supply (Flap allows 0.001%–0.1%).
@@ -832,22 +921,36 @@ contract SealedBondLauncher is LauncherBase, Initializable, IStrategy, ITriggerR
             return fees;
         }
         uint16 pub = dividendTaxBps();
-        fees = new IPortalTypes.FeeConfig[](pub == 0 ? 1 : 2);
+        uint16 v = vaultTaxBps + devTaxBps;
+        fees = new IPortalTypes.FeeConfig[](1 + (pub > 0 ? 1 : 0) + (burnTaxBps > 0 ? 1 : 0) + (lpTaxBps > 0 ? 1 : 0));
+        // The dev's share rides in the VAULT slot (Flap allows no MARKETING slot beside a vault): the vault books
+        // devTaxBps / (vaultTaxBps + devTaxBps) of its tax apart, and only the desk can pull it.
         fees[0] = IPortalTypes.FeeConfig({
             feeType: IPortalTypes.FeeSlotType.VAULT,
-            bps: vaultTaxBps,
+            bps: v,
             configData: abi.encode(
-                IPortalTypes.FeeConfigVault({vaultFactory: gv, vaultData: abi.encode(noteSize, epochLength)})
+                IPortalTypes.FeeConfigVault({
+                    vaultFactory: gv,
+                    vaultData: abi.encode(noteSize, epochLength, (uint256(devTaxBps) * 10_000) / v, desk)
+                })
             )
         });
-        if (pub == 0) return fees;
-        fees[1] = IPortalTypes.FeeConfig({
-            feeType: IPortalTypes.FeeSlotType.DIVIDEND,
-            bps: pub,
-            configData: abi.encode(
-                IPortalTypes.FeeConfigDividend({dividendToken: address(0), minimumShareBalance: DIVIDEND_MIN_BALANCE})
-            )
-        });
+        uint256 i = 1;
+        if (pub > 0) {
+            fees[i++] = IPortalTypes.FeeConfig({
+                feeType: IPortalTypes.FeeSlotType.DIVIDEND,
+                bps: pub,
+                configData: abi.encode(
+                    IPortalTypes.FeeConfigDividend({dividendToken: address(0), minimumShareBalance: DIVIDEND_MIN_BALANCE})
+                )
+            });
+        }
+        if (burnTaxBps > 0) {
+            fees[i++] = IPortalTypes.FeeConfig({feeType: IPortalTypes.FeeSlotType.DEFLATION, bps: burnTaxBps, configData: ""});
+        }
+        if (lpTaxBps > 0) {
+            fees[i] = IPortalTypes.FeeConfig({feeType: IPortalTypes.FeeSlotType.LP_BPS, bps: lpTaxBps, configData: ""});
+        }
     }
 
     function _sendBnb(address to, uint256 amount) private {

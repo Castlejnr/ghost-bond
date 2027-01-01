@@ -45,6 +45,11 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
     address public immutable override xCheckSigner;
     /// @notice X accounts revealed by broken bonds; every bond proof shows its account is not on it.
     address public immutable override burnList;
+    /// @notice Implementations cloned for every launch: the bond desk and the locked-calls contract.
+    address public immutable deskImpl;
+    address public immutable callsImpl;
+    /// @notice Posts each left call's buyer list (built from the pool's public trades).
+    address public immutable override listPoster;
 
     uint256 public constant MIN_TARGET = 0.01 ether;
     uint256 public constant MAX_TARGET = 10_000 ether;
@@ -55,6 +60,9 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
     uint64 public constant MAX_LOCK = 730 days;
     uint16 public constant MAX_SLASH_BPS = 5000;
     uint16 public constant MAX_ETHOS_SCORE = 2800;
+    uint16 public constant MAX_TAX_BPS = 1000; // Flap's cap per side
+    uint16 public constant MAX_CALLER_POT_BPS = 2000;
+    uint16 public constant MIN_SLASH_OVER_VOUCHER_BPS = 1000;
 
     error ZeroAddress();
     error OutOfRange(string field);
@@ -109,6 +117,9 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         address ethosAttestor;
         address burnList;
         address xCheckSigner;
+        address deskImpl;
+        address callsImpl;
+        address listPoster;
     }
 
     constructor(Deps memory d) {
@@ -129,6 +140,9 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         ethosAttestor = d.ethosAttestor;
         burnList = d.burnList;
         xCheckSigner = d.xCheckSigner;
+        deskImpl = d.deskImpl;
+        callsImpl = d.callsImpl;
+        listPoster = d.listPoster;
         beacon = address(new UpgradeableBeacon(address(this), address(new SealedBondLauncher())));
     }
 
@@ -149,7 +163,12 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         if (c.saleDuration == 0 || c.saleDuration > MAX_SALE_DURATION) revert OutOfRange("saleDuration");
         if (c.bondBps < MIN_BOND_BPS || c.bondBps > MAX_BOND_BPS) revert OutOfRange("bondBps");
         if (c.lockDuration < MIN_LOCK || c.lockDuration > MAX_LOCK) revert OutOfRange("lockDuration");
-        if (c.slashBps > MAX_SLASH_BPS) revert OutOfRange("slashBps");
+        if (c.slashBps > MAX_SLASH_BPS || c.slashBps < c.voucherRewardBps + MIN_SLASH_OVER_VOUCHER_BPS) {
+            revert OutOfRange("slashBps");
+        }
+        if (c.buyTaxBps > MAX_TAX_BPS || c.sellTaxBps > MAX_TAX_BPS) revert OutOfRange("tax");
+        if (uint256(c.vaultTaxBps) + c.devTaxBps + c.burnTaxBps + c.lpTaxBps > 10_000) revert OutOfRange("taxSplit");
+        if (c.callerPotBps > MAX_CALLER_POT_BPS) revert OutOfRange("callerPotBps");
         if (c.ethosMinScore > MAX_ETHOS_SCORE) revert OutOfRange("ethosMinScore");
         if (c.voucherRewardBps > 3000) revert OutOfRange("voucherRewardBps");
         if (c.vaultTaxBps < 3000 || c.vaultTaxBps > 10_000) revert OutOfRange("vaultTaxBps");
@@ -180,7 +199,8 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         emit ReputationUpdated(repId, msg.sender, tierOf(repId));
     }
 
-    function recordKept(uint256 repId, uint256 stake, uint64 lockDuration, uint256 vouched, bool onTheLine)
+    /// @dev A bond whose dev held their tax share until the unlock date counts 1.5x.
+    function recordKept(uint256 repId, uint256 stake, uint64 lockDuration, uint256 vouched, bool onTheLine, bool held)
         external
         override
         onlyLauncher
@@ -189,7 +209,8 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         r.kept += 1;
         if (onTheLine) r.keptOnTheLine += 1;
         if (r.active > 0) r.active -= 1;
-        r.bnbDaysKept += (stake * lockDuration) / 1 days;
+        uint256 days_ = (stake * lockDuration) / 1 days;
+        r.bnbDaysKept += held ? (days_ * 3) / 2 : days_;
         r.vouchedKept += vouched;
         emit ReputationUpdated(repId, msg.sender, tierOf(repId));
     }
@@ -207,6 +228,12 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         if (r.active > 0) r.active -= 1;
         r.vouchedLost += vouched;
         emit ReputationUpdated(repId, msg.sender, tierOf(repId));
+    }
+
+    /// @notice A launch's bond desk and locked-calls contract, made just before it launches.
+    function newDesks() external override onlyLauncher returns (address desk, address calls) {
+        desk = LibClone.clone(deskImpl);
+        calls = LibClone.clone(callsImpl);
     }
 
     function reputationOf(uint256 repId) external view returns (Reputation memory) {
@@ -262,7 +289,7 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
     function launcherDataSchema() external pure override returns (LauncherDataSchema memory schema) {
         schema.description =
             "Sealed Dev Bond launch: the dev bonds a sealed, Flap-verified X account with a zero-knowledge proof before the raise opens. The dev's token share is locked until the unlock date; taking it out early reveals the X account on-chain, gives part of it to backers and sends the dev's BNB stake, plus any BNB others vouched, to the Ghost Dividends vault; a kept bond pays vouchers a share of the dev's tokens. Each sealed account builds a track record of bonds kept and broken without being named, and can privately prove an Ethos score floor through a Reclaim zkTLS attestation. Backers fund the pool; if the target is missed, contributions are refunded.";
-        FieldDescriptor[] memory f = new FieldDescriptor[](25);
+        FieldDescriptor[] memory f = new FieldDescriptor[](33);
         f[0] = FieldDescriptor("name", "string", "Token name", 0);
         f[1] = FieldDescriptor("symbol", "string", "Token symbol", 0);
         f[2] = FieldDescriptor("meta", "metadata", "Token details", 0);
@@ -271,7 +298,7 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         f[5] = FieldDescriptor("saleDuration", "uint256", "Raise window in seconds, from the bond (max 30 days)", 0);
         f[6] = FieldDescriptor("bondBps", "uint16", "Dev's bonded share of supply in bps (100-2000)", 0);
         f[7] = FieldDescriptor("lockDuration", "uint64", "Lock after launch in seconds (1 hour to 730 days)", 0);
-        f[8] = FieldDescriptor("slashBps", "uint16", "Share of dev tokens to backers on early exit, bps (0-5000)", 0);
+        f[8] = FieldDescriptor("slashBps", "uint16", "Share of every early sale's BNB to vouchers, bps (voucher share + 1000 up to 5000)", 0);
         f[9] = FieldDescriptor("noteSize", "uint256", "Ghost Dividends: tokens per note", 18);
         f[10] = FieldDescriptor("epochLength", "uint256", "Ghost Dividends: epoch length in seconds (600-2592000)", 0);
         f[11] = FieldDescriptor("commitment", "uint256", "Sealed bond commitment (from bond-proof.json)", 0);
@@ -286,8 +313,16 @@ contract SealedBondLauncherFactory is LauncherFactoryBase, ISealedBondFactoryCon
         f[20] = FieldDescriptor("minFollowers", "uint32", "No-post proof: follower floor the account clears", 0);
         f[21] = FieldDescriptor("minPosts", "uint32", "No-post proof: post-count floor the account clears", 0);
         f[22] = FieldDescriptor("revealOnBreak", "bool", "Put the X account itself on the line: an early exit names it (needed for Trusted)", 0);
-        f[23] = FieldDescriptor("burnedRoot", "uint256", "Burned-list root the proof was made against (from bond-proof.json)", 0);
-        f[24] = FieldDescriptor("proof", "bytes", "Zero-knowledge bond proof (from bond-proof.json)", 0);
+        f[23] = FieldDescriptor("buyTaxBps", "uint16", "Buy tax, bps (up to 1000 = 10%)", 0);
+        f[24] = FieldDescriptor("sellTaxBps", "uint16", "Sell tax, bps (up to 1000 = 10%)", 0);
+        f[25] = FieldDescriptor("taxDuration", "uint32", "How long the tax runs after launch, seconds", 0);
+        f[26] = FieldDescriptor("devTaxBps", "uint16", "Dev's share of the tax, bps (paid through the bond)", 0);
+        f[27] = FieldDescriptor("burnTaxBps", "uint16", "Share of the tax burned, bps", 0);
+        f[28] = FieldDescriptor("lpTaxBps", "uint16", "Share of the tax added to liquidity, bps", 0);
+        f[29] = FieldDescriptor("devShareHeld", "bool", "Hold the dev's tax share until the unlock date (counts 1.5x on the record)", 0);
+        f[30] = FieldDescriptor("callerPotBps", "uint16", "Share of the bonded tokens set aside for callers who hit their target, bps (0-2000)", 0);
+        f[31] = FieldDescriptor("burnedRoot", "uint256", "Burned-list root the proof was made against (from bond-proof.json)", 0);
+        f[32] = FieldDescriptor("proof", "bytes", "Zero-knowledge bond proof (from bond-proof.json)", 0);
         schema.fields = f;
     }
 }

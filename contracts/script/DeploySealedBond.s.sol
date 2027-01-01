@@ -2,6 +2,8 @@
 pragma solidity ^0.8.13;
 
 import {Script, console} from "forge-std/Script.sol";
+import {SealedBondDesk} from "src/devbond/SealedBondDesk.sol";
+import {SealedBondCalls} from "src/devbond/SealedBondCalls.sol";
 import {SealedBondBurnList} from "src/devbond/SealedBondBurnList.sol";
 import {Poseidon2Hasher} from "src/devbond/Poseidon2Hasher.sol";
 import {SealedBondLauncherFactory} from "src/devbond/SealedBondLauncherFactory.sol";
@@ -59,7 +61,10 @@ contract DeploySealedBond is Script, BondVerifierLoader {
                 triggerService: trigger,
                 ethosAttestor: vm.envOr("ETHOS_ATTESTOR", RECLAIM_ATTESTOR),
                 burnList: address(burnList),
-                xCheckSigner: vm.envAddress("XCHECK_SIGNER")
+                xCheckSigner: vm.envAddress("XCHECK_SIGNER"),
+                deskImpl: address(new SealedBondDesk()),
+                callsImpl: address(new SealedBondCalls()),
+                listPoster: vm.envAddress("LIST_POSTER")
             })
         );
         burnList.bind(address(factory));
@@ -72,6 +77,9 @@ contract DeploySealedBond is Script, BondVerifierLoader {
         console.log("Trigger service:", trigger);
         console.log("Ethos and X attestor (Reclaim):", factory.ethosAttestor());
         console.log("Burned list:", address(burnList));
+        console.log("Bond desk implementation:", factory.deskImpl());
+        console.log("Calls implementation:", factory.callsImpl());
+        console.log("Buyer list poster:", factory.listPoster());
         console.log("Poseidon2 hasher:", address(burnList.hasher()));
         console.log("X Verifier oracle:", IEip5267(X_VERIFIER_TESTNET).oracleKey());
         console.logBytes32(domain);

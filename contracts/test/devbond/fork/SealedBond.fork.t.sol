@@ -8,6 +8,8 @@ import {DevBondForkBase} from "test/devbond/fork/ForkBase.sol";
 import {DevBondForkAddresses} from "test/devbond/fork/ForkAddresses.sol";
 import {SealedBondLauncher, BondConfig} from "src/devbond/SealedBondLauncher.sol";
 import {SealedBondLauncherFactory} from "src/devbond/SealedBondLauncherFactory.sol";
+import {SealedBondDesk} from "src/devbond/SealedBondDesk.sol";
+import {SealedBondCalls} from "src/devbond/SealedBondCalls.sol";
 import {SealedBondBurnList} from "src/devbond/SealedBondBurnList.sol";
 import {Poseidon2Hasher} from "src/devbond/Poseidon2Hasher.sol";
 import {MockXVerifier, MockBondVerifier} from "test/devbond/mocks/Mocks.sol";
@@ -88,7 +90,10 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
                 triggerService: withTrigger && TRIGGER_TESTNET.code.length > 0 ? TRIGGER_TESTNET : address(0),
                 ethosAttestor: address(0),
                 burnList: address(burnList),
-                xCheckSigner: address(0)
+                xCheckSigner: address(0),
+                deskImpl: address(new SealedBondDesk()),
+                callsImpl: address(new SealedBondCalls()),
+                listPoster: address(0x9057)
             })
         );
         burnList.bind(address(factory));
@@ -114,6 +119,10 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
         c.repId = repId;
         c.voucherRewardBps = 1000;
         c.vaultTaxBps = 7000;
+        c.buyTaxBps = 300;
+        c.sellTaxBps = 500;
+        c.taxDuration = 30 days;
+        c.callerPotBps = 1000;
         c.burnedRoot = burnList.root();
         c.proof = "ok";
     }
@@ -142,7 +151,8 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
         assertEq(uint256(l.phase()), 1, "launched");
         address token = l.token();
         assertEq(uint16(uint160(token)), 0x7777, "vanity token");
-        assertEq(IERC20(token).balanceOf(address(l)), l.DISTRIBUTED_TOKEN(), "reserve held by the Launcher");
+        assertEq(IERC20(token).balanceOf(address(l)), l.DISTRIBUTED_TOKEN() - l.bondTokens(), "backers' reserve held by the Launcher");
+        assertEq(IERC20(token).balanceOf(l.desk()), l.bondTokens() - l.bondTokens() * l.callerPotBps() / 10_000, "bond in the desk");
 
         vm.startPrank(alice);
         l.claim();
@@ -150,15 +160,20 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
         assertEq(IERC20(token).balanceOf(alice), l.backerPool() * 3 / 10, "alice 30% of backers' pool");
 
         uint256 vaultBefore = l.vault().balance;
+        uint256 devBnb = dev.balance;
         vm.startPrank(dev);
-        l.earlyExit(handle, xId, secret, 0);
+        // the first early sale breaks the bond: half the bond is sold into the live pool
+        l.earlyExit(handle, xId, secret, 0, l.bondTokens() / 4, 0);
         vm.stopPrank();
         assertEq(uint256(l.phase()), 3, "broken");
         assertEq(l.revealedHandle(), handle, "handle on-chain");
-        assertEq(IERC20(token).balanceOf(dev), l.bondTokens() * 7000 / 10_000, "dev got 70%");
+        SealedBondDesk d = SealedBondDesk(payable(l.desk()));
+        assertGt(d.earlyProceeds(), 0, "sold into the real pool");
+        assertEq(dev.balance - devBnb, d.earlyProceeds() - d.earlyProceeds() * 3000 / 10_000, "dev got 70% of the sale");
+        assertEq(IERC20(token).balanceOf(dev), 0, "dev never held bonded tokens early");
         // no vault slot in this fork run (tax burned), so the stake goes to backers in BNB
         if (l.vault() == address(0)) assertEq(l.backerBnbPool(), 0.5 ether, "stake to backers");
-        else assertEq(l.vault().balance - vaultBefore, 0.5 ether, "stake to vault");
+        else assertGe(l.vault().balance - vaultBefore, 0.5 ether, "stake to vault");
 
         // real trading still works after the reveal
         _generateTaxAndDispatch(token);
@@ -195,7 +210,11 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
         assertEq(rp.kept, 1, "track record: kept");
         assertEq(rp.vouchedKept, 0.3 ether, "track record: vouch returned");
         assertEq(uint256(l.phase()), 2, "kept");
-        assertEq(IERC20(l.token()).balanceOf(dev), l.bondTokens() * 9 / 10, "dev got the bond less the voucher reward");
+        assertEq(
+            IERC20(l.token()).balanceOf(dev),
+            l.bondTokens() - l.bondTokens() / 10 - l.bondTokens() * l.callerPotBps() / 10_000,
+            "dev got the bond less the voucher reward and the caller pot"
+        );
         assertGe(dev.balance - before, 0.2 ether, "stake returned");
         assertEq(bytes(l.revealedHandle()).length, 0, "never revealed");
     }
@@ -221,9 +240,9 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
 
         uint256 v1 = vault.balance;
         vm.startPrank(dev);
-        l.earlyExit(handle, xId, secret, 0);
+        l.earlyExit(handle, xId, secret, 0, 0, 0);
         vm.stopPrank();
-        assertEq(vault.balance - v1, 0.9 ether, "forfeited stake and vouch paid to holders' vault");
+        assertGe(vault.balance - v1, 0.9 ether, "forfeited stake and vouch paid to holders' vault");
         assertEq(factory.tierOf(repId), factory.TIER_BURNED(), "track record: broke a bond");
         assertEq(l.backerBnbPool(), 0, "nothing stranded");
     }
@@ -321,5 +340,35 @@ contract SealedBondBSCTestForkTest is DevBondForkBase {
             s_ := mload(add(sg, 64))
             v := byte(0, mload(add(sg, 96)))
         }
+    }
+
+    /// @notice Locked calls on the live Portal's pool: a call buys and locks, leaving sells it back, and the buyer
+    ///         list splits the sale.
+    function test_fork_lockedCall_buysLocksAndLeaves() public {
+        GhostDividendsPoolFactory ghost = new GhostDividendsPoolFactory(address(0));
+        _setUpBond(false, address(ghost));
+        SealedBondLauncher l = _create(_config("sealed-calls", 10 ether), 0.2 ether);
+        _fill(l, 10 ether);
+        SealedBondCalls cs = SealedBondCalls(payable(l.calls()));
+        assertEq(cs.pot(), l.bondTokens() * l.callerPotBps() / 10_000, "caller pot set aside");
+        address kol = address(0x4B01);
+        vm.deal(kol, 2 ether);
+        vm.startPrank(kol);
+        uint256 id = cs.call{value: 1 ether}(200, 0);
+        vm.stopPrank();
+        uint256 locked = cs.getCall(id).tokens;
+        assertGt(locked, 0, "the call bought the token on the live pool");
+        emit log_named_uint("tokens locked for 1 BNB", locked);
+        vm.warp(block.timestamp + 2 days); // past the anti-farmer window
+        vm.startPrank(kol);
+        cs.leave(id, 0);
+        vm.stopPrank();
+        uint256 p = cs.getCall(id).proceeds;
+        assertGt(p, 0, "sold back into the live pool");
+        emit log_named_uint("BNB back from the sale", p);
+        uint256 k0 = kol.balance;
+        vm.prank(address(0x9057));
+        cs.postBuyers(id, bytes32(0), 0);
+        assertEq(kol.balance - k0, p, "nobody bought after the call: the caller keeps all of it");
     }
 }

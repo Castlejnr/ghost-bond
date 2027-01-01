@@ -6,6 +6,8 @@ import {stdJson} from "forge-std/StdJson.sol";
 import {SealedBondLauncher, BondConfig} from "src/devbond/SealedBondLauncher.sol";
 import {SealedBondLauncherFactory} from "src/devbond/SealedBondLauncherFactory.sol";
 import {SealedBondBurnList} from "src/devbond/SealedBondBurnList.sol";
+import {SealedBondDesk} from "src/devbond/SealedBondDesk.sol";
+import {SealedBondCalls} from "src/devbond/SealedBondCalls.sol";
 import {Poseidon2Hasher} from "src/devbond/Poseidon2Hasher.sol";
 import {IXGeneralVerifier} from "src/devbond/interfaces/IBondInterfaces.sol";
 import {MockPortal, MockXVerifier, MockBondVerifier, MockTrigger, MockVault} from "test/devbond/mocks/Mocks.sol";
@@ -22,6 +24,7 @@ contract SealedBondLauncherTest is Test {
 
     address constant XVERIFIER = 0x236C4AF8e0674fB22a139DDE4C2A518CBA819932;
     address constant GUARDIAN = address(0xC0FFEE);
+    address constant POSTER = address(0x9057);
     bytes32 constant TYPEHASH = keccak256("XGeneralProof(uint128 tweetId,string xHandle,uint128 xId,string substring)");
 
     MockPortal portal;
@@ -115,7 +118,10 @@ contract SealedBondLauncherTest is Test {
                 triggerService: trigger_,
                 ethosAttestor: ethosAttestor,
                 burnList: address(burnList),
-                xCheckSigner: xChecker
+                xCheckSigner: xChecker,
+                deskImpl: address(new SealedBondDesk()),
+                callsImpl: address(new SealedBondCalls()),
+                listPoster: POSTER
             })
         );
         burnList.bind(address(f));
@@ -136,6 +142,9 @@ contract SealedBondLauncherTest is Test {
         c.commitment = 0; // filled by _cfgBond
         c.voucherRewardBps = 1000; // 10% of the dev's bond to vouchers if kept
         c.vaultTaxBps = 7000; // the dev's split: 70% private vault, 30% Flap dividends
+        c.buyTaxBps = 300;
+        c.sellTaxBps = 500;
+        c.taxDuration = 30 days;
         c.proof = "ok";
     }
 
@@ -147,10 +156,20 @@ contract SealedBondLauncherTest is Test {
         c.burnedRoot = burnList.root();
         c.revealOnBreak = revealNext;
         if (taxNext != 0) c.vaultTaxBps = taxNext;
+        c.devTaxBps = devTaxNext;
+        c.burnTaxBps = burnNext;
+        c.lpTaxBps = lpNext;
+        c.devShareHeld = heldNext;
+        c.callerPotBps = potNext;
     }
 
     bool revealNext;
     uint16 taxNext;
+    uint16 devTaxNext;
+    uint16 burnNext;
+    uint16 lpNext;
+    bool heldNext;
+    uint16 potNext;
 
     function _tag(uint128 xId) internal pure returns (uint128) {
         return uint128(uint256(keccak256(abi.encodePacked(xId, bytes1(0xb0)))) >> 136);
@@ -217,7 +236,7 @@ contract SealedBondLauncherTest is Test {
     function _exit(SealedBondLauncher l, string memory handle, bytes32 sec) internal {
         // every exit here runs against an empty burned list, so the low leaf is the sentinel at index 0
         // (no external call here: tests put vm.expectRevert right before _exit)
-        l.earlyExit(handle, att.xId, sec, 0);
+        l.earlyExit(handle, att.xId, sec, 0, 0, 0);
     }
 
     function _split(bytes memory sg) internal pure returns (bytes32 r, bytes32 s_, uint8 v) {
@@ -343,7 +362,7 @@ contract SealedBondLauncherTest is Test {
         vm.expectRevert(abi.encodeWithSelector(SealedBondLauncherFactory.OutOfRange.selector, "vaultTaxBps"));
         portal.newLauncher{value: fee}(address(factory), abi.encode(c));
         c.vaultTaxBps = 10_001;
-        vm.expectRevert(abi.encodeWithSelector(SealedBondLauncherFactory.OutOfRange.selector, "vaultTaxBps"));
+        vm.expectRevert(abi.encodeWithSelector(SealedBondLauncherFactory.OutOfRange.selector, "taxSplit"));
         portal.newLauncher{value: fee}(address(factory), abi.encode(c));
         vm.stopPrank();
     }
@@ -352,7 +371,8 @@ contract SealedBondLauncherTest is Test {
         SealedBondLauncher l = _launched(1 ether);
         assertEq(uint256(l.phase()), 1);
         address token = l.token();
-        assertEq(IERC20Lite(token).balanceOf(address(l)), l.DISTRIBUTED_TOKEN());
+        assertEq(IERC20Lite(token).balanceOf(address(l)), l.DISTRIBUTED_TOKEN() - l.bondTokens());
+        assertEq(IERC20Lite(token).balanceOf(l.desk()), 100_000 ether, "the bond waits in the desk");
         assertEq(l.bondTokens(), 100_000 ether);
         assertEq(l.backerPool(), 400_000 ether);
         assertEq(l.unlockAt(), block.timestamp + 30 days);
@@ -371,10 +391,16 @@ contract SealedBondLauncherTest is Test {
         assertLe(fd.minimumShareBalance, l.TOTAL_SUPPLY() / 1_000);
         IPortalTypes.FeeConfigVault memory fv = abi.decode(portal.lastFeeConfig(), (IPortalTypes.FeeConfigVault));
         assertEq(fv.vaultFactory, address(0xBEEF));
-        assertEq(fv.vaultData.length, 64);
-        (uint256 ns, uint256 el) = abi.decode(fv.vaultData, (uint256, uint256));
+        assertEq(fv.vaultData.length, 128);
+        (uint256 ns, uint256 el, uint256 devShare, address deskAddr) =
+            abi.decode(fv.vaultData, (uint256, uint256, uint256, address));
         assertEq(ns, 1000 ether);
         assertEq(el, 1 days);
+        assertEq(devShare, 0, "no dev share chosen");
+        assertEq(deskAddr, l.desk(), "the vault knows the desk that may pull the dev share");
+        assertEq(portal.lastTaxDuration(), 30 days);
+        assertEq(portal.lastBuyTax(), 300);
+        assertEq(portal.lastSellTax(), 500);
     }
 
     function test_backersClaimProRata() public {
@@ -450,24 +476,77 @@ contract SealedBondLauncherTest is Test {
 
     // ── 4b. broken ──────────────────────────────────────────────────────────
 
-    function test_earlyExit_revealsSlashesAndForfeitsStake() public {
+    function test_earlyExit_revealsAndSellsWithPenalty() public {
         SealedBondLauncher l = _launched(1 ether);
         address vault = l.vault();
+        SealedBondDesk d = SealedBondDesk(payable(l.desk()));
+        uint256 c0 = creator.balance;
         vm.startPrank(creator);
-        _exit(l, att.xHandle, secret);
+        l.earlyExit(att.xHandle, att.xId, secret, 0, 50_000 ether, 0);
         vm.stopPrank();
         assertEq(uint256(l.phase()), 3);
         assertEq(l.revealedHandle(), "flapdev_test");
         assertEq(l.revealedXId(), att.xId);
-        assertEq(IERC20Lite(l.token()).balanceOf(creator), 70_000 ether);
-        assertEq(l.backerPool(), 430_000 ether);
-        assertEq(MockVault(payable(vault)).received(), 1 ether);
         assertTrue(l.isBroken());
-        // backers receive the slashed tokens pro rata
-        vm.startPrank(bob);
-        l.claim();
+        assertTrue(d.broken());
+        uint256 proceeds = d.earlyProceeds();
+        assertGt(proceeds, 0);
+        // nobody vouched: the 30% penalty goes to the vault with the stake; the dev gets 70% of the sale
+        assertEq(creator.balance - c0, proceeds - (proceeds * 3000) / 10_000);
+        assertEq(MockVault(payable(vault)).received(), 1 ether + (proceeds * 3000) / 10_000);
+        assertEq(IERC20Lite(l.token()).balanceOf(creator), 0, "the dev never holds the bonded tokens early");
+        assertEq(l.backerPool(), 400_000 ether, "backers' share unchanged");
+        // more sales before the unlock date take the same cut
+        vm.startPrank(creator);
+        d.sellEarly(10_000 ether, 0);
         vm.stopPrank();
-        assertEq(IERC20Lite(l.token()).balanceOf(bob), 107_500 ether);
+        assertEq(d.earlySold(), 60_000 ether);
+        // after the unlock date the rest is released with no penalty
+        vm.startPrank(creator);
+        vm.expectRevert(SealedBondDesk.TooEarly.selector);
+        d.releaseBroken();
+        vm.warp(l.unlockAt());
+        vm.expectRevert(SealedBondDesk.TooLate.selector);
+        d.sellEarly(1 ether, 0);
+        d.releaseBroken();
+        vm.stopPrank();
+        assertEq(IERC20Lite(l.token()).balanceOf(creator), 40_000 ether);
+    }
+
+    function test_earlyExit_penaltyPaysVouchers() public {
+        SealedBondLauncher l = _bonded(1 ether);
+        address carol = address(0xCA201);
+        vm.deal(carol, 5 ether);
+        vm.startPrank(carol);
+        l.vouch{value: 3 ether}();
+        vm.stopPrank();
+        vm.startPrank(bob);
+        l.vouch{value: 1 ether}();
+        vm.stopPrank();
+        vm.startPrank(alice);
+        l.contribute{value: 2 ether}();
+        vm.stopPrank();
+        SealedBondDesk d = SealedBondDesk(payable(l.desk()));
+        address vault = l.vault();
+        vm.startPrank(creator);
+        l.earlyExit(att.xHandle, att.xId, secret, 0, 40_000 ether, 0);
+        vm.stopPrank();
+        uint256 pen = (d.earlyProceeds() * 3000) / 10_000;
+        // vouchers' own BNB and the stake go to the vault; the penalty goes to vouchers 3 : 1
+        assertEq(MockVault(payable(vault)).received(), 5 ether);
+        assertEq(d.voucherPenaltyTotal(), pen);
+        assertEq(d.penaltyOf(carol), (pen * 3) / 4);
+        uint256 c0 = carol.balance;
+        vm.startPrank(carol);
+        d.claimPenalty();
+        vm.expectRevert(SealedBondDesk.NothingToClaim.selector);
+        d.claimPenalty();
+        vm.stopPrank();
+        assertEq(carol.balance - c0, (pen * 3) / 4);
+        vm.startPrank(alice);
+        vm.expectRevert(SealedBondDesk.NothingToClaim.selector);
+        d.claimPenalty(); // a backer, not a voucher
+        vm.stopPrank();
     }
 
     function test_earlyExit_rejectsWrongOpenings() public {
@@ -681,7 +760,9 @@ contract SealedBondLauncherTest is Test {
 
     function test_reputation_onlyLaunchersWrite() public {
         vm.expectRevert(SealedBondLauncherFactory.NotLauncher.selector);
-        factory.recordKept(repId, 100 ether, 365 days, 0, true);
+        factory.recordKept(repId, 100 ether, 365 days, 0, true, false);
+        vm.expectRevert(SealedBondLauncherFactory.NotLauncher.selector);
+        factory.newDesks();
         vm.expectRevert(SealedBondLauncherFactory.NotLauncher.selector);
         factory.recordLaunch(repId, 0);
     }
@@ -815,12 +896,12 @@ contract SealedBondLauncherTest is Test {
         assertEq(_tag(att.xId), j_burnTag, "burn tag matches the CLI");
         vm.prank(alice);
         vm.expectRevert(SealedBondLauncher.NotCreator.selector);
-        l.earlyExitSealed();
+        l.earlyExitSealed(0, 0);
         vm.prank(creator);
-        l.earlyExitSealed(); // carries no account data at all
+        l.earlyExitSealed(0, 0); // carries no account data at all
         vm.prank(creator);
         vm.expectRevert(abi.encodeWithSelector(SealedBondLauncher.WrongPhase.selector, SealedBondLauncher.Phase.BROKEN));
-        l.earlyExitSealed();
+        l.earlyExitSealed(0, 0);
         assertTrue(l.isBroken());
         assertEq(l.revealedXId(), 0, "nothing named");
         assertEq(bytes(l.revealedHandle()).length, 0);
@@ -839,7 +920,7 @@ contract SealedBondLauncherTest is Test {
         assertEq((l.timeline() >> 176) & 1, 1);
         vm.startPrank(creator);
         vm.expectRevert(SealedBondLauncher.RevealPromised.selector);
-        l.earlyExitSealed();
+        l.earlyExitSealed(0, 0);
         _exit(l, att.xHandle, secret);
         vm.stopPrank();
         assertEq(l.revealedXId(), att.xId);
@@ -968,5 +1049,141 @@ contract SealedBondLauncherTest is Test {
     function test_description_under4KB() public {
         SealedBondLauncher l = _newLauncher(factory, keccak256("s1"), 0);
         assertLt(bytes(l.description()).length, 4096);
+    }
+
+    // ── Flap-style tax form, dev share, callers ─────────────────────────────
+
+    function test_taxForm_allSlots() public {
+        taxNext = 4000; // private
+        devTaxNext = 1500;
+        burnNext = 1000;
+        lpNext = 500; // Flap dividends get the other 3000
+        SealedBondLauncher l = _launched(1 ether);
+        assertEq(l.dividendTaxBps(), 3000);
+        assertEq(portal.feeTypes(0), uint8(IPortalTypes.FeeSlotType.VAULT));
+        assertEq(portal.feeBps(0), 5500, "vault slot carries private + dev share");
+        assertEq(portal.feeTypes(1), uint8(IPortalTypes.FeeSlotType.DIVIDEND));
+        assertEq(portal.feeBps(1), 3000);
+        assertEq(portal.feeTypes(2), uint8(IPortalTypes.FeeSlotType.DEFLATION));
+        assertEq(portal.feeBps(2), 1000);
+        assertEq(portal.feeTypes(3), uint8(IPortalTypes.FeeSlotType.LP_BPS));
+        assertEq(portal.feeBps(3), 500);
+        IPortalTypes.FeeConfigVault memory fv = abi.decode(portal.lastFeeConfig(), (IPortalTypes.FeeConfigVault));
+        (,, uint256 devShare,) = abi.decode(fv.vaultData, (uint256, uint256, uint256, address));
+        assertEq(devShare, uint256(1500 * 10_000) / 5500, "dev share of the vault slot");
+    }
+
+    function test_create_newLimits() public {
+        uint256 fee = factory.quoteCreationFee();
+        BondConfig memory c = _cfgBond(keccak256("s8"));
+        vm.startPrank(creator);
+        c.slashBps = 1999; // voucher share 1000 + 1000 is the floor
+        vm.expectRevert(abi.encodeWithSelector(SealedBondLauncherFactory.OutOfRange.selector, "slashBps"));
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        c.slashBps = 3000;
+        c.sellTaxBps = 1001;
+        vm.expectRevert(abi.encodeWithSelector(SealedBondLauncherFactory.OutOfRange.selector, "tax"));
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        c.sellTaxBps = 500;
+        c.devTaxBps = 3001; // 7000 private + 3001
+        vm.expectRevert(abi.encodeWithSelector(SealedBondLauncherFactory.OutOfRange.selector, "taxSplit"));
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        c.devTaxBps = 0;
+        c.callerPotBps = 2001;
+        vm.expectRevert(abi.encodeWithSelector(SealedBondLauncherFactory.OutOfRange.selector, "callerPotBps"));
+        portal.newLauncher{value: fee}(address(factory), abi.encode(c));
+        vm.stopPrank();
+    }
+
+    function test_devShare_paidAsItComesIn() public {
+        SealedBondLauncher l = _launched(1 ether);
+        SealedBondDesk d = SealedBondDesk(payable(l.desk()));
+        MockVault(payable(l.vault())).loadDevShare{value: 0.4 ether}();
+        uint256 c0 = creator.balance;
+        d.pullDevShare();
+        assertEq(creator.balance - c0, 0.4 ether);
+        // after a break only what is not yet paid goes to holders
+        MockVault(payable(l.vault())).loadDevShare{value: 0.1 ether}();
+        vm.startPrank(creator);
+        _exit(l, att.xHandle, secret);
+        vm.stopPrank();
+        uint256 v0 = MockVault(payable(l.vault())).received();
+        d.pullDevShare();
+        assertEq(MockVault(payable(l.vault())).received() - v0, 0.1 ether);
+        assertEq(d.devSharePaid(), 0.4 ether);
+    }
+
+    function test_devShare_heldUntilUnlock_countsMore() public {
+        heldNext = true;
+        SealedBondLauncher l = _launched(1 ether);
+        SealedBondDesk d = SealedBondDesk(payable(l.desk()));
+        MockVault(payable(l.vault())).loadDevShare{value: 0.5 ether}();
+        uint256 c0 = creator.balance;
+        d.pullDevShare();
+        assertEq(creator.balance, c0, "held, not paid");
+        assertEq(d.devShareWaiting(), 0.5 ether);
+        vm.warp(l.unlockAt());
+        l.settle();
+        assertEq(creator.balance - c0, 1.5 ether, "stake back + held share");
+        // 1 BNB x 30 days, counted 1.5x
+        assertEq(factory.reputationOf(repId).bnbDaysKept, 45 ether);
+    }
+
+    function test_devShare_heldGoesToHoldersOnBreak() public {
+        heldNext = true;
+        SealedBondLauncher l = _launched(1 ether);
+        SealedBondDesk d = SealedBondDesk(payable(l.desk()));
+        MockVault(payable(l.vault())).loadDevShare{value: 0.5 ether}();
+        d.pullDevShare();
+        uint256 v0 = MockVault(payable(l.vault())).received();
+        vm.startPrank(creator);
+        _exit(l, att.xHandle, secret);
+        vm.stopPrank();
+        assertEq(MockVault(payable(l.vault())).received() - v0, 1.5 ether, "stake + all of the held share");
+        assertEq(d.devShareWaiting(), 0);
+    }
+
+    function test_callerPot_andCallsOpenAfterLaunch() public {
+        potNext = 2000;
+        SealedBondLauncher l = _launched(1 ether);
+        SealedBondCalls cs = SealedBondCalls(payable(l.calls()));
+        assertEq(IERC20Lite(l.token()).balanceOf(address(cs)), 20_000 ether);
+        assertEq(cs.pot(), 20_000 ether);
+        assertEq(IERC20Lite(l.token()).balanceOf(l.desk()), 80_000 ether);
+        assertEq(cs.listPoster(), POSTER);
+        vm.startPrank(alice);
+        uint256 id = cs.call{value: 0.1 ether}(200, 0);
+        vm.stopPrank();
+        assertGt(cs.getCall(id).tokens, 0);
+        // a dev break closes calls and lets anyone settle the open ones
+        vm.startPrank(creator);
+        _exit(l, att.xHandle, secret);
+        vm.stopPrank();
+        vm.startPrank(bob);
+        vm.expectRevert(SealedBondCalls.ClosedToCalls.selector);
+        cs.call{value: 0.1 ether}(200, 0);
+        cs.settleBroken(id, 0);
+        vm.stopPrank();
+        assertTrue(cs.getCall(id).broken);
+    }
+
+    function test_desk_onlyTheRightCallers() public {
+        SealedBondLauncher l = _launched(1 ether);
+        SealedBondDesk d = SealedBondDesk(payable(l.desk()));
+        vm.expectRevert(SealedBondDesk.NotLaunch.selector);
+        d.breakAndSell(1, 0);
+        vm.expectRevert(SealedBondDesk.NotLaunch.selector);
+        d.releaseKept(0);
+        vm.startPrank(creator);
+        vm.expectRevert(SealedBondDesk.NotBroken.selector);
+        d.sellEarly(1 ether, 0);
+        vm.stopPrank();
+        vm.startPrank(creator);
+        _exit(l, att.xHandle, secret);
+        vm.stopPrank();
+        vm.startPrank(alice);
+        vm.expectRevert(SealedBondDesk.NotCreator.selector);
+        d.sellEarly(1 ether, 0);
+        vm.stopPrank();
     }
 }

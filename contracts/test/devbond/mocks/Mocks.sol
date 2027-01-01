@@ -31,9 +31,89 @@ contract MockToken is ERC20 {
 
 contract MockVault {
     uint256 public received;
+    /// @dev Stand-in for the vault's dev share: tests load it with `loadDevShare`, the desk pulls it.
+    uint256 public devShareOwed;
 
     receive() external payable {
         received += msg.value;
+    }
+
+    function loadDevShare() external payable {
+        devShareOwed += msg.value;
+    }
+
+    function pullDevShare() external returns (uint256 a) {
+        a = devShareOwed;
+        devShareOwed = 0;
+        if (a > 0) payable(msg.sender).transfer(a);
+    }
+}
+
+contract MockWBNB is ERC20 {
+    function name() public pure override returns (string memory) {
+        return "WBNB";
+    }
+
+    function symbol() public pure override returns (string memory) {
+        return "WBNB";
+    }
+
+    function deposit() external payable {
+        _mint(msg.sender, msg.value);
+    }
+
+    function withdraw(uint256 a) external {
+        _burn(msg.sender, a);
+        payable(msg.sender).transfer(a);
+    }
+}
+
+/// @dev A minimal Uniswap V2 pair (0.3% fee, cumulative prices).
+contract MockPair {
+    address public token0;
+    address public token1;
+    uint112 internal r0;
+    uint112 internal r1;
+    uint32 internal last;
+    uint256 public price0CumulativeLast;
+    uint256 public price1CumulativeLast;
+
+    constructor(address a, address b) {
+        (token0, token1) = a < b ? (a, b) : (b, a);
+    }
+
+    function getReserves() external view returns (uint112, uint112, uint32) {
+        return (r0, r1, last);
+    }
+
+    function _update(uint256 b0, uint256 b1) internal {
+        uint32 t = uint32(block.timestamp);
+        uint32 e = t - last;
+        if (e > 0 && r0 != 0 && r1 != 0) {
+            price0CumulativeLast += ((uint256(r1) << 112) / r0) * e;
+            price1CumulativeLast += ((uint256(r0) << 112) / r1) * e;
+        }
+        r0 = uint112(b0);
+        r1 = uint112(b1);
+        last = t;
+    }
+
+    function sync() external {
+        _update(ERC20(token0).balanceOf(address(this)), ERC20(token1).balanceOf(address(this)));
+    }
+
+    function swap(uint256 o0, uint256 o1, address to, bytes calldata) external {
+        if (o0 > 0) ERC20(token0).transfer(to, o0);
+        if (o1 > 0) ERC20(token1).transfer(to, o1);
+        uint256 b0 = ERC20(token0).balanceOf(address(this));
+        uint256 b1 = ERC20(token1).balanceOf(address(this));
+        uint256 in0 = b0 > r0 - o0 ? b0 - (r0 - o0) : 0;
+        uint256 in1 = b1 > r1 - o1 ? b1 - (r1 - o1) : 0;
+        require(in0 > 0 || in1 > 0, "no input");
+        uint256 a0 = b0 * 1000 - in0 * 3;
+        uint256 a1 = b1 * 1000 - in1 * 3;
+        require(a0 * a1 >= uint256(r0) * r1 * 1_000_000, "K");
+        _update(b0, b1);
     }
 }
 
@@ -41,6 +121,12 @@ contract MockVault {
 ///         The real Portal is exercised by the BSC Testnet fork test in CI.
 contract MockPortal {
     uint256 public constant SALT_LOCK_FEE = 0.001 ether;
+    MockWBNB public wbnb = new MockWBNB();
+    uint256 public lastTaxDuration;
+    uint256 public lastBuyTax;
+    uint256 public lastSellTax;
+    uint8[] public feeTypes;
+    uint16[] public feeBps;
     mapping(bytes32 => address) public saltLocker;
     mapping(address => bool) public launched;
     mapping(address => address) public vaultOf;
@@ -89,8 +175,19 @@ contract MockPortal {
         launched[msg.sender] = true;
         MockToken t = new MockToken(p.name, p.symbol, p.totalSupply, address(this));
         token = address(t);
-        pool = address(uint160(uint256(keccak256(abi.encode(token, "pool")))));
+        MockPair pair = new MockPair(token, address(wbnb));
+        pool = address(pair);
         t.transfer(pool, p.poolToken);
+        wbnb.deposit{value: p.poolQuote}();
+        wbnb.transfer(pool, p.poolQuote);
+        pair.sync();
+        lastTaxDuration = p.taxDuration;
+        lastBuyTax = p.buyTaxRate;
+        lastSellTax = p.sellTaxRate;
+        for (uint256 i; i < p.feeConfigs.length; i++) {
+            feeTypes.push(uint8(p.feeConfigs[i].feeType));
+            feeBps.push(p.feeConfigs[i].bps);
+        }
         vaultOf[token] = address(new MockVault());
         if (d.target == DistributionTarget.EXPLICIT) {
             t.approve(d.strategy, d.amount);

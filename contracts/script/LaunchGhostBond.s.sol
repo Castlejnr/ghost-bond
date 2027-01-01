@@ -78,6 +78,14 @@ contract LaunchGhostBond is Script {
         c.voucherRewardBps = uint16(launch.readUint(".voucherRewardBps"));
         c.vaultTaxBps = uint16(launch.readUint(".vaultTaxBps"));
         c.revealOnBreak = launch.readBool(".revealOnBreak");
+        c.buyTaxBps = uint16(launch.readUint(".buyTaxBps"));
+        c.sellTaxBps = uint16(launch.readUint(".sellTaxBps"));
+        c.taxDuration = uint32(launch.readUint(".taxDuration"));
+        c.devTaxBps = uint16(launch.readUint(".devTaxBps"));
+        c.burnTaxBps = uint16(launch.readUint(".burnTaxBps"));
+        c.lpTaxBps = uint16(launch.readUint(".lpTaxBps"));
+        c.devShareHeld = launch.readBool(".devShareHeld");
+        c.callerPotBps = uint16(launch.readUint(".callerPotBps"));
         c.commitment = bond.readUint(".commitment");
         c.xIdMax = bond.readUint(".xIdMax");
         c.repId = bond.readUint(".repId");

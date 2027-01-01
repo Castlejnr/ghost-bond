@@ -12,5 +12,13 @@
   "voucherRewardBps": 1000,
   "vaultTaxBps": 7000,
   "revealOnBreak": false,
+  "buyTaxBps": 300,
+  "sellTaxBps": 500,
+  "taxDuration": 2592000,
+  "devTaxBps": 0,
+  "burnTaxBps": 0,
+  "lpTaxBps": 0,
+  "devShareHeld": true,
+  "callerPotBps": 1000,
   "stake": "10000000000000000"
 }

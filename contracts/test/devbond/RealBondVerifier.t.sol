@@ -6,6 +6,8 @@ import {stdJson} from "forge-std/StdJson.sol";
 import {IBondProofVerifier} from "src/devbond/interfaces/IBondInterfaces.sol";
 import {SealedBondLauncher, BondConfig} from "src/devbond/SealedBondLauncher.sol";
 import {SealedBondLauncherFactory} from "src/devbond/SealedBondLauncherFactory.sol";
+import {SealedBondDesk} from "src/devbond/SealedBondDesk.sol";
+import {SealedBondCalls} from "src/devbond/SealedBondCalls.sol";
 import {SealedBondBurnList} from "src/devbond/SealedBondBurnList.sol";
 import {Poseidon2Hasher} from "src/devbond/Poseidon2Hasher.sol";
 import {MockPortal, MockXVerifier} from "test/devbond/mocks/Mocks.sol";
@@ -128,7 +130,10 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
                 triggerService: address(0),
                 ethosAttestor: j.readAddress(".ethosAttestor"),
                 burnList: address(bl),
-                xCheckSigner: j.readAddress(".xChecker")
+                xCheckSigner: j.readAddress(".xChecker"),
+                deskImpl: address(new SealedBondDesk()),
+                callsImpl: address(new SealedBondCalls()),
+                listPoster: address(0x9057)
             })
         );
         bl.bind(address(f));
@@ -140,6 +145,7 @@ contract RealBondVerifierTest is Test, BondVerifierLoader {
         c.saleDuration = 1 days;
         c.bondBps = 1000;
         c.lockDuration = 7 days;
+        c.slashBps = 1000;
         c.vaultTaxBps = 7000;
         c.commitment = uint256(j.readBytes32(".commitment"));
         c.xIdMax = vm.parseUint(j.readString(".xIdMax"));
