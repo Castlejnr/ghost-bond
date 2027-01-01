@@ -266,6 +266,7 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
   const [triggerBooked, setTriggerBooked] = useState(false);
   const [totalIn, setTotalIn] = useState<bigint | null>(null);
   const [totalOut, setTotalOut] = useState<bigint | null>(null);
+  const [devShare, setDevShare] = useState<{ bps: number; total: bigint } | null>(null);
 
   const [shieldState, setShieldState] = useState<TxButtonState>("idle");
   const [busyNote, setBusyNote] = useState<string | null>(null);
@@ -310,6 +311,16 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
     setNoteSize(size);
     setTotalIn(received);
     setTotalOut(paid);
+    // Vaults made before the dev share existed have no such reads: treat them as no share.
+    try {
+      const [bps, devTotal] = await Promise.all([
+        sdk.readContract<number>({ contract: "vault", address: context.vaultAddress, abi: ghostVaultAbi, functionName: "devShareBps" }),
+        sdk.readContract<bigint>({ contract: "vault", address: context.vaultAddress, abi: ghostVaultAbi, functionName: "totalDevShare" }),
+      ]);
+      setDevShare(Number(bps) > 0 ? { bps: Number(bps), total: devTotal } : null);
+    } catch {
+      setDevShare(null);
+    }
 
     const rows: NoteRow[] = [];
     for (let offset = 0n; offset < count; offset += PAGE) {
@@ -882,6 +893,11 @@ export default function GhostDividendsVault(_props: VaultComponentProps) {
               <PublicFact label={t("labels.claimsMade")} value={status ? String(status[7]) : "-"} />
               <PublicFact label={t("labels.roundsClosed")} value={epoch > 0n ? String(epoch - 1n) : "-"} />
             </dl>
+            {devShare ? (
+              <p className="mt-2 text-xs font-medium leading-5 text-[#7c8899]">
+                {t("hints.devShare", undefined, { pct: String(devShare.bps / 100), amount: formatTokenAmount(devShare.total, 18, 6) })}
+              </p>
+            ) : null}
           </div>
 
           {/* Ghost key */}

@@ -115,6 +115,17 @@ abstract contract GhostDividendsCore is Initializable, ReentrancyGuardUpgradeabl
     uint256 public totalClaimed;
     uint256 public totalClaims;
 
+    /// @notice Dev's share of incoming tax (bps of what this vault receives), set at launch.
+    ///         0 = none: every wei is split between shielded notes, as before.
+    uint16 public devShareBps;
+    /// @notice The only address that can take or give up the dev's share (a Sealed Dev Bond
+    ///         launcher, which holds it until the bond's unlock date or returns it on a break).
+    address public devShareTo;
+    /// @notice Dev's share booked and not yet taken. It is never part of a round's split.
+    uint256 public devShareOwed;
+    /// @notice All BNB ever booked as the dev's share.
+    uint256 public totalDevShare;
+
     // ─────────────────────────────────────────────────────────────────────────
     // Events
     // ─────────────────────────────────────────────────────────────────────────
@@ -127,6 +138,9 @@ abstract contract GhostDividendsCore is Initializable, ReentrancyGuardUpgradeabl
         uint256 indexed epoch, bytes32 indexed keyImage, address indexed recipient, uint256 amount, address relayer, uint256 fee
     );
     event TriggerScheduled(uint256 requestId, uint256 executeAfter, uint256 fee);
+    event DevShareBooked(uint256 amount);
+    event DevSharePulled(address indexed to, uint256 amount);
+    event DevShareForfeited(uint256 amount);
 
     /// @dev Called by the concrete vault's `initialize`.
     function __GhostDividends_init(address _taxToken, uint256 _noteSize, uint256 _epochLength, address _triggerService)
@@ -152,11 +166,53 @@ abstract contract GhostDividendsCore is Initializable, ReentrancyGuardUpgradeabl
     // Revenue
     // ─────────────────────────────────────────────────────────────────────────
 
-    /// @notice Tax revenue arrives here. Only bookkeeping, no external calls.
+    /// @dev Called once by the concrete vault's `initialize`, after __GhostDividends_init.
+    function _setDevShare(uint256 bps, address to) internal onlyInitializing {
+        require(bps < 10_000, unicode"Dev share too high / 开发者份额过高");
+        require(bps == 0 || to != address(0), unicode"No dev share address / 缺少开发者份额地址");
+        devShareBps = uint16(bps);
+        devShareTo = bps == 0 ? address(0) : to;
+    }
+
+    /// @notice Tax revenue arrives here. Only bookkeeping, no external calls. When the launch
+    ///         set a dev share, that part of each payment is booked for the dev; BNB sent by the
+    ///         dev-share address itself (forfeits, a returned share) goes wholly to holders.
     receive() external payable {
-        pendingRevenue += msg.value;
+        uint256 toHolders = msg.value;
+        uint256 bps = devShareBps;
+        if (bps != 0 && msg.sender != devShareTo) {
+            uint256 d = (msg.value * bps) / 10_000;
+            if (d > 0) {
+                devShareOwed += d;
+                totalDevShare += d;
+                toHolders -= d;
+                emit DevShareBooked(d);
+            }
+        }
+        pendingRevenue += toHolders;
         totalReceived += msg.value;
         emit RevenueReceived(msg.sender, msg.value);
+    }
+
+    /// @notice The dev-share address takes what is booked for the dev. Reverts if it can't receive.
+    function pullDevShare() external nonReentrant returns (uint256 amount) {
+        require(msg.sender == devShareTo && devShareTo != address(0), unicode"Not the dev share address / 非开发者份额地址");
+        amount = devShareOwed;
+        if (amount == 0) return 0;
+        devShareOwed = 0;
+        (bool ok,) = msg.sender.call{value: amount}("");
+        require(ok, unicode"Dev share transfer failed / 开发者份额转账失败");
+        emit DevSharePulled(msg.sender, amount);
+    }
+
+    /// @notice The dev-share address gives up what is booked (a broken bond): it joins this
+    ///         round's split for holders, with no transfer.
+    function forfeitDevShare() external nonReentrant returns (uint256 amount) {
+        require(msg.sender == devShareTo && devShareTo != address(0), unicode"Not the dev share address / 非开发者份额地址");
+        amount = devShareOwed;
+        devShareOwed = 0;
+        pendingRevenue += amount;
+        emit DevShareForfeited(amount);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -532,5 +588,5 @@ abstract contract GhostDividendsCore is Initializable, ReentrancyGuardUpgradeabl
     }
 
     /// @dev Reserved storage for future upgrades.
-    uint256[30] private __gap;
+    uint256[27] private __gap;
 }

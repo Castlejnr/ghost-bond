@@ -123,7 +123,8 @@
     "labels.claimsMade": "Claims, last round",
     "labels.roundsClosed": "Rounds closed",
     "hints.triggerBooked": "Flap Trigger Service is booked to close this round, with no bot to run. It can be a little late.",
-    "hints.closeAnyone": "Once it's due, anyone can close the round. Nobody can block a payout."
+    "hints.closeAnyone": "Once it's due, anyone can close the round. Nobody can block a payout.",
+    "hints.devShare": "Dev share: {pct}% of the tax that reaches this vault goes to the dev's bond ({amount} BNB so far). The bond pays it to the dev on its own terms, and whatever it still holds comes back to holders if the dev breaks the bond."
   },
   "zh": {
     "title": "幽灵分红",
@@ -249,6 +250,7 @@
     "labels.claimsMade": "上轮领取次数",
     "labels.roundsClosed": "已结算轮次",
     "hints.triggerBooked": "Flap Trigger Service 已预约结算本轮，无需机器人，可能略有延迟。",
-    "hints.closeAnyone": "到期后任何人都可以结算本轮。没人能阻止分红发放。"
+    "hints.closeAnyone": "到期后任何人都可以结算本轮。没人能阻止分红发放。",
+    "hints.devShare": "开发者份额：进入本金库的税收中有 {pct}% 归入开发者担保（目前 {amount} BNB）。担保按其条款支付给开发者；若开发者违约，担保中尚存的部分退回给持有者。"
   }
 }

@@ -29,25 +29,30 @@ contract GhostDividendsPoolVault is GhostDividendsCore, DirectLaunchVaultBase {
         _disableInitializers();
     }
 
-    function initialize(address _taxToken, uint256 _noteSize, uint256 _epochLength, address _triggerService)
-        external
-        initializer
-    {
+    function initialize(
+        address _taxToken,
+        uint256 _noteSize,
+        uint256 _epochLength,
+        address _triggerService,
+        uint256 _devShareBps,
+        address _devShareTo
+    ) external initializer {
         __GhostDividends_init(_taxToken, _noteSize, _epochLength, _triggerService);
+        _setDevShare(_devShareBps, _devShareTo);
     }
 
     function description() public view override returns (string memory) {
         if (_notes.length == 0) {
-            return unicode"Ghost Dividends: shield tokens to earn tax dividends you can claim privately to any wallet. / 幽灵分红：存入代币赚取税收分红，可匿名领取到任意钱包。";
+            return unicode"Ghost Dividends: shield tokens to earn tax dividends you can claim privately to any wallet. / 幽灵分红：存入代币赚取税收分红，可私密领取到任意钱包。";
         }
-        return unicode"Ghost Dividends: tax dividends are split per epoch and claimed with ring signatures, so payouts can't be traced to holders. / 幽灵分红：税收按周期分配，使用环签名领取，分红无法追溯到持有人。";
+        return unicode"Ghost Dividends: public money, private claim. Tax is split per round and claimed with ring signatures, so a payout doesn't show which note it came from. / 幽灵分红：资金公开，领取私密。税收按轮分配，使用环签名领取，分红不会显示来自哪个份额。";
     }
 
     function vaultUISchema() public pure override returns (VaultUISchema memory schema) {
         schema.vaultType = "GhostDividendsVault";
         schema.description = unicode"Shield tokens in fixed-size notes to earn the token's tax as BNB dividends. "
-            unicode"Claims use a ring signature, so the payout wallet can't be linked to the holder. / "
-            unicode"以固定份额存入代币，赚取代币税收的 BNB 分红。领取使用环签名，领取钱包无法与持有人关联。";
+            unicode"Claims use a ring signature, so the payout doesn't show which note it came from. / "
+            unicode"以固定份额存入代币，赚取代币税收的 BNB 分红。领取使用环签名，分红不会显示来自哪个份额。";
 
         schema.methods = new VaultMethodSchema[](5);
 
@@ -99,7 +104,8 @@ contract GhostDividendsPoolVault is GhostDividendsCore, DirectLaunchVaultBase {
 /// @title GhostDividendsPoolFactory
 /// @notice pl-v1 vault factory. The Direct Launch Portal (Hub) calls `newVault` during
 ///         `launchTaxTokenV2`; a Launcher (for example a Sealed Dev Bond launcher) can name
-///         this factory in its VAULT fee slot with vaultData = abi.encode(noteSize, epochLength).
+///         this factory in its VAULT fee slot with vaultData = abi.encode(noteSize, epochLength), or
+///         abi.encode(noteSize, epochLength, devShareBps, devShareTo) to book a dev share of the tax.
 contract GhostDividendsPoolFactory is DirectLaunchVaultFactoryBase {
     address public immutable beacon;
     address public immutable triggerService;
@@ -122,11 +128,21 @@ contract GhostDividendsPoolFactory is DirectLaunchVaultFactoryBase {
             _validateLaunch(token, creator, launchKind, launchParams);
         _requireNoReserveDistribution(d);
         require(p.quoteToken == address(0), unicode"Native BNB quote only / 仅支持 BNB 计价");
-        require(vaultData.length == 64, unicode"Bad vault data / 金库参数无效");
-        (uint256 noteSize, uint256 epochLength) = abi.decode(vaultData, (uint256, uint256));
+        uint256 noteSize;
+        uint256 epochLength;
+        uint256 devShareBps;
+        address devShareTo;
+        if (vaultData.length == 128) {
+            (noteSize, epochLength, devShareBps, devShareTo) = abi.decode(vaultData, (uint256, uint256, uint256, address));
+        } else {
+            require(vaultData.length == 64, unicode"Bad vault data / 金库参数无效");
+            (noteSize, epochLength) = abi.decode(vaultData, (uint256, uint256));
+        }
 
         vault = LibClone.deployDeterministicERC1967BeaconProxy(beacon, bytes32(uint256(uint160(token))));
-        GhostDividendsPoolVault(payable(vault)).initialize(token, noteSize, epochLength, triggerService);
+        GhostDividendsPoolVault(payable(vault)).initialize(
+            token, noteSize, epochLength, triggerService, devShareBps, devShareTo
+        );
         emit GhostVaultCreated(vault, token, creator);
     }
 
@@ -138,9 +154,11 @@ contract GhostDividendsPoolFactory is DirectLaunchVaultFactoryBase {
         schema.description = unicode"Creates a Ghost Dividends vault: holders shield tokens in fixed-size notes and claim the "
             unicode"token's tax as BNB dividends with ring signatures, to wallets that can't be linked to them. / "
             unicode"创建幽灵分红金库：持有人以固定份额存入代币，使用环签名将税收 BNB 分红领取到无法关联的钱包。";
-        schema.fields = new FieldDescriptor[](2);
+        schema.fields = new FieldDescriptor[](4);
         schema.fields[0] = FieldDescriptor("noteSize", "uint256", "Tokens per shielded note", 18);
         schema.fields[1] = FieldDescriptor("epochLength", "uint256", "Seconds per dividend epoch (600 to 2592000)", 0);
+        schema.fields[2] = FieldDescriptor("devShareBps", "uint256", "Dev's share of this vault's tax, bps (0 = none, below 10000)", 0);
+        schema.fields[3] = FieldDescriptor("devShareTo", "address", "Address that holds the dev's share (a bond launcher); zero when none", 0);
         schema.isArray = false;
     }
 
