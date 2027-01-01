@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 export default defineConfig({
   base: "/bond/",
   resolve: { alias: { assert: fileURLToPath(new URL("./src/shims/assert.js", import.meta.url)) } },
-  build: { outDir: "../../relayer/bond", emptyOutDir: true, target: "esnext" },
+  build: { outDir: "../../relayer/bond", emptyOutDir: true, target: "esnext", rollupOptions: { input: { main: "index.html", calls: "calls.html" } } },
   optimizeDeps: { exclude: ["@aztec/bb.js", "@noir-lang/noir_js", "@noir-lang/acvm_js", "@noirc_abi"], esbuildOptions: { target: "esnext" } },
   server: { fs: { allow: ["../.."] } },
   // cross-origin isolation lets bb.js prove with several threads

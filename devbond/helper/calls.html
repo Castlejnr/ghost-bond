@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Sealed Dev Bond · Calls</title>
+    <script type="module" src="/src/calls.js"></script>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header class="glass-bar">
+      <span class="brand">Sealed Dev Bond</span>
+      <span class="sub">Calls</span>
+    </header>
+    <main id="app">
+      <section class="intro">
+        <h1>Stake on a call</h1>
+        <p>Devs bond, callers stake, holders hold, and all of them earn. Keep your word and you're rewarded. Break it and the people who trusted you are compensated.</p>
+      </section>
+
+      <ol class="steps">
+        <li class="card" id="step-launch">
+          <div class="head"><span class="num">1</span><h2>Launch</h2><span class="state" data-state></span></div>
+          <p class="hint">The Sealed Dev Bond launch address from its Flap page.</p>
+          <div class="row">
+            <input id="launch" class="addr" placeholder="0x…" autocomplete="off" spellcheck="false" />
+            <button id="load" class="secondary">Open</button>
+          </div>
+          <div id="launch-info" class="result" hidden></div>
+        </li>
+
+        <li class="card" id="step-wallet">
+          <div class="head"><span class="num">2</span><h2>Wallet</h2><span class="state" data-state></span></div>
+          <div class="row"><button id="connect">Connect wallet</button></div>
+        </li>
+
+        <li class="card" id="step-call">
+          <div class="head"><span class="num">3</span><h2>Make a call</h2><span class="state" data-state></span></div>
+          <p class="hint">Your BNB buys the token and the tokens stay locked. When the price, averaged over about 30 minutes, reaches your target, you get the tokens back and a reward from the caller pot. Leave early and part of the sale goes to the wallets that bought after your call and held.</p>
+          <div class="grid">
+            <label>BNB to stake<input id="stake" inputmode="decimal" value="0.05" /></label>
+            <label>Target<select id="target">
+              <option value="200">2x</option><option value="300" selected>3x</option><option value="500">5x</option>
+              <option value="700">7x</option><option value="1000">10x</option></select></label>
+          </div>
+          <p id="call-preview" class="hint"></p>
+          <div class="row"><button id="make-call" disabled>Make the call</button></div>
+        </li>
+
+        <li class="card" id="step-mine">
+          <div class="head"><span class="num">4</span><h2>Your calls</h2><span class="state" data-state></span></div>
+          <div id="my-calls" class="list"><p class="hint">Open a launch and connect a wallet to see your calls.</p></div>
+        </li>
+
+        <li class="card" id="step-voucher">
+          <div class="head"><span class="num">5</span><h2>Vouchers</h2><span class="state" data-state></span></div>
+          <p class="hint">If the dev sells bonded tokens before unlock, part of each sale is paid to vouchers by how much each vouched.</p>
+          <div id="voucher-info" class="result" hidden></div>
+          <div class="row"><button id="claim-penalty" disabled>Claim my share</button></div>
+        </li>
+      </ol>
+      <p id="error" class="error" role="alert" hidden></p>
+      <footer class="foot">Vouching and contributing happen on the launch's Flap page. Calls happen here.</footer>
+    </main>
+    <div id="toast" class="toast" hidden></div>
+  </body>
+</html>
