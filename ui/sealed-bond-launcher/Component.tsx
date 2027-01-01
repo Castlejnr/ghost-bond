@@ -85,6 +85,9 @@ const bondConfig: readonly AbiParameter[] = [{
     { name: "voucherRewardBps", type: "uint16" }, { name: "vaultTaxBps", type: "uint16" }, { name: "xSource", type: "uint8" }, { name: "xTimestamp", type: "uint64" },
     { name: "minFollowers", type: "uint32" }, { name: "minPosts", type: "uint32" },
     { name: "revealOnBreak", type: "bool" },
+    { name: "buyTaxBps", type: "uint16" }, { name: "sellTaxBps", type: "uint16" }, { name: "taxDuration", type: "uint32" },
+    { name: "devTaxBps", type: "uint16" }, { name: "burnTaxBps", type: "uint16" }, { name: "lpTaxBps", type: "uint16" },
+    { name: "devShareHeld", type: "bool" }, { name: "callerPotBps", type: "uint16" },
     { name: "burnedRoot", type: "uint256" }, { name: "proof", type: "bytes" },
   ],
 }];
@@ -367,6 +370,7 @@ function parseBond(text: string): Bond | null {
 const initialForm = {
   name: "", symbol: "", meta: "", target: "3", saleHours: "48", bondPct: "10", lockDays: "30", slashPct: "30",
   stake: "0.1", noteSize: "1000", epochHours: "24", rewardPct: "10", privatePct: "70", reveal: "no", bond: "",
+  buyTax: "3", sellTax: "5", taxDays: "30", devPct: "0", burnPct: "0", lpPct: "0", devHeld: "yes", potPct: "10",
 };
 type Form = typeof initialForm;
 
@@ -377,7 +381,13 @@ function draftOf(form: Form) {
   const lockDays = parseWhole(form.lockDays, 1, 730), slashPct = parseWhole(form.slashPct, 0, 50);
   const epochHours = parseWhole(form.epochHours, 1, 720), rewardPct = parseWhole(form.rewardPct, 0, 30);
   const privatePct = parseWhole(form.privatePct, 30, 100);
+  const buyTax = parseWhole(form.buyTax, 0, 10), sellTax = parseWhole(form.sellTax, 0, 10), taxDays = parseWhole(form.taxDays, 1, 3650);
+  const devPct = parseWhole(form.devPct, 0, 70), burnPct = parseWhole(form.burnPct, 0, 70), lpPct = parseWhole(form.lpPct, 0, 70);
+  const potPct = parseWhole(form.potPct, 0, 20);
   const bond = parseBond(form.bond);
+  if (buyTax === null || sellTax === null || taxDays === null || devPct === null || burnPct === null || lpPct === null || potPct === null
+    || privatePct === null || privatePct + devPct + burnPct + lpPct > 100
+    || slashPct === null || rewardPct === null || slashPct < rewardPct + 10) return null;
   if (!name || name.length > 64 || !symbol || symbol.length > 16 || targetRaise === null || targetRaise < 10n ** 16n
     || stake === null || noteSize === null || noteSize === 0n || saleHours === null || bondPct === null
     || lockDays === null || slashPct === null || epochHours === null || rewardPct === null || privatePct === null || !bond) return null;
@@ -386,6 +396,10 @@ function draftOf(form: Form) {
     saleDuration: BigInt(saleHours * 3600), bondBps: bondPct * 100, lockDuration: BigInt(lockDays * 86400),
     slashBps: slashPct * 100, epochLength: BigInt(epochHours * 3600), voucherRewardBps: rewardPct * 100, vaultTaxBps: privatePct * 100,
     revealOnBreak: form.reveal === "yes",
+    buyTaxBps: buyTax * 100, sellTaxBps: sellTax * 100, taxDuration: taxDays * 86400,
+    devTaxBps: devPct * 100, burnTaxBps: burnPct * 100, lpTaxBps: lpPct * 100,
+    dividendTaxBps: (100 - privatePct - devPct - burnPct - lpPct) * 100,
+    devShareHeld: form.devHeld === "yes", callerPotBps: potPct * 100,
   };
 }
 
@@ -438,6 +452,9 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
         voucherRewardBps: draft.voucherRewardBps, vaultTaxBps: draft.vaultTaxBps, xSource: draft.bond.xSource, xTimestamp: BigInt(draft.bond.xTimestamp),
         minFollowers: draft.bond.minFollowers, minPosts: draft.bond.minPosts,
         revealOnBreak: draft.revealOnBreak,
+        buyTaxBps: draft.buyTaxBps, sellTaxBps: draft.sellTaxBps, taxDuration: draft.taxDuration,
+        devTaxBps: draft.devTaxBps, burnTaxBps: draft.burnTaxBps, lpTaxBps: draft.lpTaxBps,
+        devShareHeld: draft.devShareHeld, callerPotBps: draft.callerPotBps,
         burnedRoot: BigInt(draft.bond.burnedRoot), proof: draft.bond.proof,
       }]);
       if (!configuration) { setError(m.prepareError); return; }
@@ -525,17 +542,42 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
               <span style={{ display: "grid", gap: 4 }}><span style={{ fontWeight: 700, fontSize: 14 }}>{m.revealOpt}</span><span style={muted}>{m.revealOptHint}</span></span>
             </label>
             <Field label={m.stake} hint={m.stakeHint}><input value={f.stake} inputMode="decimal" style={input} onChange={e => update("stake", e.target.value)} /></Field>
+            <Field label={m.potPct} hint={m.potPctHint}><input value={f.potPct} inputMode="numeric" style={input} onChange={e => update("potPct", e.target.value)} /></Field>
           </div>
+          {f.slashPct !== "" && f.rewardPct !== "" && Number(f.slashPct) < Number(f.rewardPct) + 10 && <p role="alert" style={alert}>{m.slashTooLow}</p>}
+
+          <Divider>{m.taxSection}</Divider>
+          <div style={columns}>
+            <Field label={m.buyTax} hint={m.taxHint}><input value={f.buyTax} inputMode="numeric" style={input} onChange={e => update("buyTax", e.target.value)} /></Field>
+            <Field label={m.sellTax} hint={m.taxHint}><input value={f.sellTax} inputMode="numeric" style={input} onChange={e => update("sellTax", e.target.value)} /></Field>
+            <Field label={m.taxDays} hint={m.taxDaysHint}><input value={f.taxDays} inputMode="numeric" style={input} onChange={e => update("taxDays", e.target.value)} /></Field>
+            <Field label={m.privatePct} hint={m.privatePctHint}><input value={f.privatePct} inputMode="numeric" style={input} onChange={e => update("privatePct", e.target.value)} /></Field>
+            <Field label={m.devPct} hint={m.devPctHint}><input value={f.devPct} inputMode="numeric" style={input} onChange={e => update("devPct", e.target.value)} /></Field>
+            <Field label={m.burnPct}><input value={f.burnPct} inputMode="numeric" style={input} onChange={e => update("burnPct", e.target.value)} /></Field>
+            <Field label={m.lpPct}><input value={f.lpPct} inputMode="numeric" style={input} onChange={e => update("lpPct", e.target.value)} /></Field>
+          </div>
+          {f.devPct.trim() !== "" && f.devPct.trim() !== "0" && (
+            <div role="radiogroup" aria-label={m.devModeTitle} style={{ display: "grid", gap: 8 }}>
+              <span style={{ fontWeight: 700, fontSize: 14 }}>{m.devModeTitle}</span>
+              {(["yes", "no"] as const).map(v => (
+                <label key={v} style={{ display: "flex", gap: 10, alignItems: "flex-start", minHeight: 44, cursor: "pointer" }}>
+                  <input type="radio" name="devHeld" checked={f.devHeld === v} style={{ width: 22, height: 22, marginTop: 2 }} onChange={() => update("devHeld", v)} />
+                  <span style={{ display: "grid", gap: 4 }}>
+                    <span style={{ fontWeight: 700, fontSize: 14 }}>{v === "yes" ? m.devHeld : m.devPaid}</span>
+                    <span style={muted}>{v === "yes" ? m.devHeldHint : m.devPaidHint}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
+          <p style={muted}>{draft ? m.taxSplitHint.replace("{private}", String(Number(f.privatePct))).replace("{dev}", String(draft.devTaxBps / 100))
+            .replace("{flap}", String(draft.dividendTaxBps / 100)) : m.taxSplitBad}</p>
           <details style={{ borderBlockStart: `1px solid ${rule}`, paddingBlockStart: 12 }}>
             <summary style={{ cursor: "pointer", fontWeight: 700, fontSize: 14 }}>{m.vaultSection}</summary>
             <div style={{ ...columns, marginBlockStart: 10 }}>
               <Field label={m.noteSize}><input value={f.noteSize} inputMode="decimal" style={input} onChange={e => update("noteSize", e.target.value)} /></Field>
               <Field label={m.epochHours}><input value={f.epochHours} inputMode="numeric" style={input} onChange={e => update("epochHours", e.target.value)} /></Field>
-              <Field label={m.privatePct} hint={m.privatePctHint}><input value={f.privatePct} inputMode="numeric" style={input} onChange={e => update("privatePct", e.target.value)} /></Field>
             </div>
-            <p style={{ ...muted, marginBlockStart: 8 }}>{draft
-              ? (draft.vaultTaxBps === 10_000 ? m.vaultHintAll : m.vaultHint.replace("{private}", String(draft.vaultTaxBps / 100)).replace("{public}", String(100 - draft.vaultTaxBps / 100)))
-              : m.vaultHint.replace("{private}", "70").replace("{public}", "30")}</p>
           </details>
         </fieldset>
 
@@ -545,7 +587,8 @@ export function LauncherConfig({ context, messages: m, host }: ConfigProps) {
             <Datum label={m.token}>{draft ? `${draft.name} (${draft.symbol})` : m.unknown}</Datum>
             <Datum label={m.target}>{draft ? bnb(draft.targetRaise, m.unknown) : m.unknown}</Datum>
             <Datum label={m.bondPct}>{draft ? `${draft.bondBps / 100}% · ${Number(draft.lockDuration) / 86400} ${m.days}` : m.unknown}</Datum>
-            <Datum label={m.ifBroken}>{draft ? `${draft.slashBps / 100}% ${m.toBackers} · ${bnb(draft.stake, m.unknown)} ${m.toVault}` : m.unknown}</Datum>
+            <Datum label={m.ifBroken}>{draft ? `${draft.slashBps / 100}% ${m.ofEachSale} · ${bnb(draft.stake, m.unknown)} ${m.toVault}` : m.unknown}</Datum>
+            <Datum label={m.taxSection}>{draft ? `${draft.buyTaxBps / 100}% / ${draft.sellTaxBps / 100}% · ${draft.taxDuration / 86400} ${m.days}` : m.unknown}</Datum>
             {fee && <Datum label={m.creationFee}>{bnb(asUnits(fee), m.unknown)}</Datum>}
           </dl>
           <p style={muted}>{m.splitNote}</p>
