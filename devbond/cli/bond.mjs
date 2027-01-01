@@ -142,14 +142,17 @@ if (cmd === "identity" || cmd === "secret") {
 } else if (cmd === "exit-args") {
   const a = read("bond-secret.json");
   const { secret } = a;
-  console.log("WARNING: either exit costs the penalty, your stake and every vouch, and marks your track record Broken.\n");
+  console.log("WARNING: any sale of bonded tokens before the unlock date pays the penalty share of its BNB to vouchers,");
+  console.log("sends your stake and every vouch to holders, and marks your track record Broken.\n");
+  console.log("Both exits also take amount (bonded tokens to sell now, in wei) and minBnb (the least BNB to accept).");
+  console.log("After the first one, sell more with desk.sellEarly(amount, minBnb); after unlock, desk.releaseBroken().\n");
   const bl = await client().readContract({ address: flag("--factory", FACTORY), abi: burnAbi, functionName: "burnList" });
   const burnTag = burnTagOf(a.xId);
   const [burnLowIndex] = await client().readContract({ address: bl, abi: burnAbi, functionName: "findLow", args: [burnTag] });
-  console.log("earlyExitSealed() takes no arguments: it names nobody and leaves no trace of the account (only for a");
+  console.log("earlyExitSealed(amount, minBnb) names nobody and leaves no trace of the account (only for a");
   console.log("launch that did not put the account on the line).\n");
   console.log("earlyExit (REVEALS the X account on-chain and burns it for future bonds):");
-  console.log(JSON.stringify({ xHandle: a.xHandle, xId: a.xId, secret, burnLowIndex }, null, 2));
+  console.log(JSON.stringify({ xHandle: a.xHandle, xId: a.xId, secret, burnLowIndex, amount: "<wei>", minBnb: "<wei>" }, null, 2));
 } else {
   console.log(readFileSync(new URL(import.meta.url)).toString().split("\n").slice(1, 12).join("\n"));
 }
